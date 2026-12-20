@@ -31,6 +31,9 @@ function desktop() {
       case 'take_mcp_request': return { request: requests.get(args.id).request, deadline: Date.now() + 5000 };
       case 'complete_mcp_request': requests.get(args.id).complete(args.response); requests.delete(args.id); return;
       case 'save_project': window.saved = args.content; return 'C:/test/saved.plymotion';
+      case 'organize_project_assets':
+        (window.scans ??= []).push(args);
+        return { files: [{ file: '0123456789abcdef.plyasset', name: '旧配乐.wav', bytes: 123 }], backup: args.confirmed ? 'saved.assets-backup-1' : null };
       case 'open_project': return { path: 'C:/test/reopened.plymotion', content: window.saved };
       default: throw Error(command);
     }
@@ -189,4 +192,28 @@ test('beat detection runs in a worker and preserves the music and detected marke
   const saved = await download(page);
   assert.deepEqual(saved.edits.beats, expected);
   assert.equal(saved.edits.music.durationMs, 3000);
+});
+
+test('desktop media cleanup previews the saved project and requires explicit confirmation', async t => {
+  const page = await editor(t, desktop);
+  const inspect = () => menu(page, '工程', '整理未引用素材…');
+  await inspect();
+  assert.match(await page.locator('#message').innerText(), /请先保存/);
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => document.title.startsWith('saved.plymotion'));
+  await inspect();
+  const dialog = page.getByRole('dialog', { name: '整理未引用素材' });
+  assert.match(await dialog.innerText(), /旧配乐.wav/);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  const path = 'C:/test/saved.plymotion';
+  assert.deepEqual(await page.evaluate(() => window.scans), [{ path, confirmed: null }]);
+  await inspect();
+  await dialog.getByRole('button', { name: '移入备份目录' }).click();
+  await page.locator('#message').filter({ hasText: 'saved.assets-backup-1' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.scans.at(-1)), { path, confirmed: ['0123456789abcdef.plyasset'] });
+  await page.locator('#flip').click();
+  await inspect();
+  assert.match(await page.locator('#message').innerText(), /请先保存/);
+  assert.equal(await page.evaluate(() => window.scans.length), 3);
 });

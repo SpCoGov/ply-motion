@@ -1,13 +1,19 @@
+use crate::media::MAX_BYTES;
 use serde::Serialize;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 use tauri_plugin_dialog::DialogExt;
 
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub mod archive;
+
+static PROJECT_IO: Mutex<()> = Mutex::new(());
 #[derive(Default)]
 pub struct ProjectState(pub AtomicBool);
 
@@ -17,7 +23,7 @@ pub struct OpenedProject {
     content: String,
 }
 
-fn validate_content(content: &str) -> Result<(), String> {
+fn validate_content(content: &str) -> Result<serde_json::Value, String> {
     if content.len() as u64 > MAX_BYTES {
         return Err("工程文件不能超过 64 MB".into());
     }
@@ -39,7 +45,7 @@ fn validate_content(content: &str) -> Result<(), String> {
     if !supported {
         return Err("不支持此工程或导演预设版本，请使用兼容版本的 PlyMotion".into());
     }
-    Ok(())
+    Ok(data)
 }
 
 fn project_path(path: &Path) -> Result<(), String> {
@@ -52,10 +58,7 @@ fn project_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn read_project_with(
-    path: &Path,
-    relocate: impl FnMut(&str) -> Result<PathBuf, String>,
-) -> Result<String, String> {
+fn read_manifest(path: &Path) -> Result<(String, serde_json::Value), String> {
     project_path(path)?;
     let mut content = String::new();
     File::open(path)
@@ -63,7 +66,15 @@ fn read_project_with(
         .take(MAX_BYTES + 1)
         .read_to_string(&mut content)
         .map_err(|e| format!("读取工程失败：{e}"))?;
-    validate_content(&content)?;
+    let data = validate_content(&content)?;
+    Ok((content, data))
+}
+
+fn read_project_with(
+    path: &Path,
+    relocate: impl FnMut(&str) -> Result<PathBuf, String>,
+) -> Result<String, String> {
+    let (content, _) = read_manifest(path)?;
     crate::media::hydrate(path, &content, relocate)
 }
 
@@ -72,7 +83,8 @@ fn read_project_with(
 fn write_project(path: &Path, content: &str) -> Result<(), String> {
     project_path(path)?;
     validate_content(content)?;
-    let content = crate::media::externalize(path, content)?;
+    let _guard = PROJECT_IO.lock().map_err(|_| "工程写入异常")?;
+    let (content, pending) = crate::media::externalize(path, content)?;
     let parent = path.parent().ok_or("保存目录无效")?;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let (temp, mut file) = loop {
@@ -93,10 +105,12 @@ fn write_project(path: &Path, content: &str) -> Result<(), String> {
         drop(file);
         fs::rename(&temp, path)
     })();
-    if result.is_err() {
+    if let Err(error) = result {
         let _ = fs::remove_file(&temp);
+        return Err(format!("保存工程失败，原文件保持不变：{error}"));
     }
-    result.map_err(|e: std::io::Error| format!("保存工程失败，原文件保持不变：{e}"))
+    pending.commit();
+    Ok(())
 }
 
 #[tauri::command]

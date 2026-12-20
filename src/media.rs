@@ -3,9 +3,9 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
-fn resource_path(project: &Path, relative: &str) -> Result<PathBuf, String> {
+pub fn resource_path(project: &Path, relative: &str) -> Result<PathBuf, String> {
     if relative.is_empty()
         || relative.len() > 1024
         || relative.contains(['\\', ':'])
@@ -89,8 +89,43 @@ pub fn hydrate(
     }
 }
 
-pub fn externalize(path: &Path, content: &str) -> Result<String, String> {
+pub fn asset_directory(path: &Path) -> Result<String, String> {
+    Ok(format!(
+        "{}.assets",
+        path.file_stem().ok_or("工程文件名无效")?.to_string_lossy()
+    ))
+}
+
+pub fn source_filename(source: &str) -> String {
     use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut hash);
+    format!("{:016x}.plyasset", hash.finish())
+}
+
+// A save owns only the files it successfully created with create_new. Keep
+// rollback armed until the project file itself has been atomically replaced.
+#[derive(Default)]
+pub struct PendingAssets {
+    created: Vec<PathBuf>,
+}
+
+impl PendingAssets {
+    pub fn commit(mut self) {
+        self.created.clear();
+    }
+}
+
+impl Drop for PendingAssets {
+    fn drop(&mut self) {
+        for path in &self.created {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+pub fn externalize(path: &Path, content: &str) -> Result<(String, PendingAssets), String> {
+    let mut pending = PendingAssets::default();
     let mut data: serde_json::Value = serde_json::from_str(content).map_err(|e| e.to_string())?;
     let mut changed = false;
     if let Some(assets) = data["edits"]["assets"].as_array_mut() {
@@ -99,13 +134,7 @@ pub fn externalize(path: &Path, content: &str) -> Result<String, String> {
                 continue;
             }
             let source = serde_json::to_string(&asset["source"]).map_err(|e| e.to_string())?;
-            let mut hash = std::collections::hash_map::DefaultHasher::new();
-            source.hash(&mut hash);
-            let directory = format!(
-                "{}.assets",
-                path.file_stem().ok_or("工程文件名无效")?.to_string_lossy()
-            );
-            let relative = format!("{directory}/{:016x}.plyasset", hash.finish());
+            let relative = format!("{}/{}", asset_directory(path)?, source_filename(&source));
             let target = resource_path(path, &relative)?;
             fs::create_dir_all(target.parent().ok_or("素材目录无效")?)
                 .map_err(|e| e.to_string())?;
@@ -115,14 +144,10 @@ pub fn externalize(path: &Path, content: &str) -> Result<String, String> {
                 .open(&target)
             {
                 Ok(mut file) => {
-                    let result = file
-                        .write_all(source.as_bytes())
-                        .and_then(|_| file.sync_all());
-                    drop(file);
-                    if let Err(error) = result {
-                        let _ = fs::remove_file(&target);
-                        return Err(format!("写入素材失败，原工程保持不变：{error}"));
-                    }
+                    pending.created.push(target);
+                    file.write_all(source.as_bytes())
+                        .and_then(|_| file.sync_all())
+                        .map_err(|error| format!("写入素材失败，原工程保持不变：{error}"))?;
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     let mut existing = Vec::new();
@@ -141,9 +166,10 @@ pub fn externalize(path: &Path, content: &str) -> Result<String, String> {
             changed = true;
         }
     }
-    if changed {
-        serde_json::to_string(&data).map_err(|e| e.to_string())
+    let content = if changed {
+        serde_json::to_string(&data).map_err(|e| e.to_string())?
     } else {
-        Ok(content.to_owned())
-    }
+        content.to_owned()
+    };
+    Ok((content, pending))
 }

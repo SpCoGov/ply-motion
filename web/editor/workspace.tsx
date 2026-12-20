@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DockviewReact, themeDark, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps, type SerializedDockview } from 'dockview-react';
 import { MaterialIcon as Icon } from './ui/material-icon';
-import { refreshPreview, openCurrentProject, saveCurrentProject } from '../app.ts';
+import { refreshPreview, openCurrentProject, saveCurrentProject, organizeProjectAssets } from '../app.ts';
 import { useEditor } from './store';
 import { TimelinePanel } from './timeline';
 import { Inspector } from './inspector';
@@ -121,6 +121,7 @@ export function App() {
       <DropdownMenuItem onSelect={() => void openCurrentProject()}><Icon name="folder_open" />打开工程… <span>Ctrl+O</span></DropdownMenuItem>
       <DropdownMenuItem onSelect={() => void saveCurrentProject()}><Icon name="save" />保存工程 <span>Ctrl+S</span></DropdownMenuItem>
       <DropdownMenuItem onSelect={() => void saveCurrentProject(true)}><Icon name="save_as" />工程另存为…</DropdownMenuItem>
+      {window.__TAURI__ && <DropdownMenuItem onSelect={() => void organizeProjectAssets()}><Icon name="list" />整理未引用素材…</DropdownMenuItem>}
     </DropdownMenuContent></DropdownMenu>
     <EngineMenu /><McpMenu notify={notify} />
     <DropdownMenu><DropdownMenuTrigger asChild><Button><Icon name="dashboard" />工作区<Icon name="expand_more" size={16} /></Button></DropdownMenuTrigger><DropdownMenuContent>

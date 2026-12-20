@@ -64,6 +64,7 @@ type AppElements = {
   pgnFile: HTMLInputElement;
   projectFile: HTMLInputElement;
   unsavedDialog: HTMLDialogElement;
+  archiveDialog: HTMLDialogElement;
   videoDialog: HTMLDialogElement;
   videoForm: HTMLFormElement;
   closeVideo: HTMLButtonElement;
@@ -703,6 +704,29 @@ export async function saveCurrentProject(saveAs = false) {
   } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught)); message(`保存工程失败：${error.message || error}`); return false; }
   finally { savingProject = false; state.fileBusy = previousBusy; notifyEditor(); }
 }
+type AssetReport = { files: { file: string; name: string; bytes: number }[]; backup: string | null };
+export async function organizeProjectAssets() {
+  if (!window.__TAURI__ || state.fileBusy) return;
+  const path = state.projectPath;
+  if (!path || state.dirty || editBase) { message('请先保存工程，再整理未引用素材。'); return; }
+  state.fileBusy = true; notifyEditor();
+  try {
+    const { files } = await window.__TAURI__.core.invoke<AssetReport>('organize_project_assets', { path, confirmed: null });
+    if (!files.length) { message('没有找到可整理的未引用素材。'); return; }
+    const dialog = $('archiveDialog');
+    const bytes = files.reduce((n, f) => n + f.bytes, 0);
+    $('archiveSummary').textContent = `发现 ${files.length} 个未引用素材，共 ${bytes.toLocaleString()} 字节。确认后会在工程旁新建备份目录。`;
+    $('archiveFiles').textContent = files.map(f => `${f.name}  ·  ${f.file}`).join('\n');
+    dialog.returnValue = 'cancel'; dialog.showModal();
+    await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    if (dialog.returnValue !== 'archive') return;
+    if (path !== state.projectPath || state.dirty || editBase) { message('工程已改变，请保存后重新整理。'); return; }
+    const { backup } = await window.__TAURI__.core.invoke<AssetReport>('organize_project_assets', { path, confirmed: files.map(f => f.file) });
+    message(backup ? `已将 ${files.length} 个素材移入备份目录 ${backup}` : '没有找到可整理的未引用素材。');
+  } catch (error) { message(`整理素材失败：${error instanceof Error ? error.message : error}`); }
+  finally { state.fileBusy = false; notifyEditor(); }
+}
+
 function sameProjectPath(a: string, b: string) {
   if (a === b) return true;
   // The Windows picker and WebView2 can disagree on drive case and separators.

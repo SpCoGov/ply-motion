@@ -29,6 +29,13 @@
   <dialog id="importDialog" aria-labelledby="importTitle"><form id="importForm"><div class="dialog-heading"><h2 id="importTitle">导入棋谱</h2><button type="button" id="closeImport" aria-label="关闭"><span class="material-icon" data-material-icon="close" aria-hidden="true"></span></button></div><p>粘贴 PGN 或打开本地文件。支持主线、FEN 起始局面和原始 NAG 注释。</p><label for="pgn" class="sr-only">PGN 棋谱</label><textarea id="pgn" spellcheck="false" placeholder='[White "White"]&#10;[Black "Black"]&#10;&#10;1. e4 e5 2. Nf3 Nc6 *'></textarea><p id="importError" role="alert"></p><div class="dialog-actions"><button type="button" id="fileButton">打开 .pgn 文件</button><button type="button" id="sampleButton" class="text-button">使用示例</button><button type="submit" id="importLoad">载入棋谱</button><button type="submit" id="importAnalyze" class="primary">载入并分析</button></div><input id="pgnFile" type="file" accept=".pgn,text/plain" hidden></form></dialog>
   <input id="projectFile" type="file" accept=".plymotion,application/json" hidden>
   <dialog id="unsavedDialog" aria-labelledby="unsavedTitle"><form method="dialog"><h2 id="unsavedTitle">保存工程修改？</h2><p>当前工程有未保存的修改。保存成功后才能继续；不保存将丢弃这些修改。</p><div class="dialog-actions"><button value="cancel" autofocus>取消</button><button value="discard">不保存</button><button value="save" class="primary">保存并继续</button></div></form></dialog>
+  <dialog id="archiveDialog" aria-labelledby="archiveTitle"><form method="dialog">
+    <h2 id="archiveTitle">整理未引用素材</h2>
+    <p id="archiveSummary"></p>
+    <pre id="archiveFiles" tabindex="0"></pre>
+    <p>仅检查了同一目录的 .plymotion 工程。其他位置的工程或旧备份仍可能使用这些素材。移入备份后，如需恢复，请将文件复制回原 .assets 目录。</p>
+    <div class="dialog-actions"><button value="cancel" autofocus>取消</button><button value="archive" class="primary">移入备份目录</button></div>
+  </form></dialog>
   <dialog id="videoDialog" aria-labelledby="videoTitle">
     <form id="videoForm">
       <div class="dialog-heading"><h2 id="videoTitle">导出棋谱视频</h2><button type="button" id="closeVideo" aria-label="关闭视频导出"><span class="material-icon" data-material-icon="close" aria-hidden="true"></span></button></div>

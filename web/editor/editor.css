@@ -23,6 +23,7 @@ input,textarea,[contenteditable=true],[contenteditable=""] { user-select:text; }
 #importLoad { margin-left:auto; }
 #importAnalyze { margin-left:0; }
 .engine-dialog { width:min(540px,90vw); max-height:85vh; overflow:auto; }
+#archiveFiles { max-height:40vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; line-height:1.7; background:var(--bg); user-select:text; }
 .engine-dialog form>label { display:flex; align-items:center; gap:12px; }
 .engine-dialog select { min-width:0; }
 .engine-fields { border:0; padding:0; margin:20px 0; display:grid; grid-template-columns:1fr 1fr; gap:16px; }
