@@ -17,7 +17,7 @@ export function CameraPanel() {
   const input = useRef<HTMLInputElement>(null), epoch = useRef(0);
   const { camera, steps } = resolveCamera(project), music = project.edits.music, beats = project.edits.beats || [];
   const follow = project.edits.camera?.follow, following = !!follow?.enabled;
-  const focusStep = steps.filter(s => s.startMs <= time + .0001).at(-1) || steps[0];
+  const focusStep = steps.filter(s => s.startMs <= time + .0001).at(-1) || steps.find(s => s.durationMs > 0);
   const focusSetting = focusStep && (follow?.moves[focusStep.id] || FOLLOW_FOCUS_DEFAULT);
   const locked = trackState(project, 'camera').locked, musicLocked = trackState(project, 'music').locked, beatsLocked = trackState(project, 'beats').locked;
   const asset = project.edits.assets?.find(a => a.id === music?.assetId);
@@ -61,7 +61,7 @@ export function CameraPanel() {
         onChange={event => apply(e => { const cam = e.camera ||= emptyCamera(); (cam.follow ||= { enabled: false, moves: {} }).enabled = event.target.checked; })} />跟随走子自动对焦</label>
       {following && focusStep && focusSetting && <>
         <label>调整哪一步<select aria-label="自动对焦步序" value={focusStep.id} onChange={event => seekTime(steps.find(s => s.id === event.target.value)!.startMs)}>
-          {steps.map((s, i) => <option key={s.id} value={s.id}>第 {s.ply} 步 · {game.moves[i]?.san} → {s.square}</option>)}
+          {steps.map(s => <option key={s.id} value={s.id} disabled={!s.durationMs}>第 {s.ply} 步 · {game.moves[s.ply - 1]?.san} → {s.square}</option>)}
         </select></label>
         <label>本步对焦倍率<NumberField label="本步对焦倍率" value={focusSetting.scale} min={.25} max={8} step={.1} disabled={locked}
           change={value => apply(e => { e.camera!.follow!.moves[focusStep.id] = { ...focusSetting, scale: value }; })} /></label>

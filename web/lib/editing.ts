@@ -1,4 +1,4 @@
-import type { Project, Edits, Clip, Effect, Easing, Keyframe, BoardElement } from './types.ts';
+import type { Project, Edits, Clip, Effect, Easing, Keyframe, BoardElement, PieceKey, PieceAssetField } from './types.ts';
 import { validateCreation } from './creation.ts';
 import { same } from './value.ts';
 import { EFFECTS } from './types.ts';
@@ -34,8 +34,31 @@ export function trackState(project: Project, id: string) {
   return result;
 }
 
+export function pieceAssetLocked(project: Project, key: PieceKey, field: PieceAssetField) {
+  if (field !== 'icon') return trackState(project, effectTrack('audio:sfx', 'sound')).locked;
+  return project.objects.some(o => o.kind === 'piece' && o.color === key[0] &&
+    (o.initialType === key[1] || project.segments.some(s => s.objectId === o.id && s.promotion === key[1])) &&
+    trackState(project, o.id).locked);
+}
+
+// A locked track can change even if its reference stays the same, e.g. when
+// replacing the contents of a shared asset through an external edit.
+function validateMediaChanges(before: Project, after: Project) {
+  if (same(before.edits.assets, after.edits.assets) && same(before.edits.pieceAssets, after.edits.pieceAssets)) return;
+  const changed = (id?: string) => id && !same(before.edits.assets?.find(a => a.id === id), after.edits.assets?.find(a => a.id === id));
+  const error = '此素材用于已锁定的轨道，请先解锁。';
+  if (trackState(before, 'music').locked && changed(before.edits.music?.assetId)) throw new Error(error);
+  if (trackState(before, 'board').locked && Object.values(before.edits.boardStyle || {}).some(s => changed(s?.texture))) throw new Error(error);
+  if (before.edits.overlays?.some(o => o.locked && changed(o.assetId))) throw new Error('叠加元素已锁定，请先解锁。');
+  for (const key of PIECE_KEYS) for (const field of ['icon', 'move', 'capture'] as const) {
+    const id = before.edits.pieceAssets?.[key]?.[field];
+    if ((id !== after.edits.pieceAssets?.[key]?.[field] || changed(id)) && pieceAssetLocked(before, key, field)) throw new Error(error);
+  }
+}
+
 // Enforce locks at the shared edit boundary, including inspector and keyboard edits.
 export function validateTrackChanges(before: Project, after: Project) {
+  validateMediaChanges(before, after);
   const changed = (a: unknown, b: unknown) => !same(a, b);
   const check = (id: string, a: unknown, b: unknown) => {
     if (changed(a, b) && trackState(before, id).locked) throw new Error('此轨道已锁定，请先解锁。');

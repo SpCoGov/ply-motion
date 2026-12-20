@@ -17,14 +17,17 @@ export function resolveCamera(project: Project) {
     const piece = segment.snapshot.pieces.find(p => segment.before[p.from] === segment.objectId)!;
     const setting = follow.moves[segment.id] || FOLLOW_FOCUS_DEFAULT;
     return { id: segment.id, ply: segment.ply, square: piece.to, startMs: map.ranges[i].start + piece.start, ...setting };
-  });
+  }).sort((a, b) => a.startMs - b.startMs || a.ply - b.ply);
   const keys: CameraKey[] = [{ ...CAMERA_DEFAULT, time: 0, easing: 'hold' }];
   for (const [i, step] of steps.entries()) {
     // Finish before the next move takes over; retain the requested duration in saved edits.
-    step.durationMs = Math.max(0, Math.min(step.durationMs, (steps[i + 1]?.startMs ?? 120000000) - step.startMs));
+    const end = Math.min(step.startMs + step.durationMs, steps[i + 1]?.startMs ?? 120000000);
+    step.durationMs = Math.max(0, end - step.startMs);
+    // Retiming can reorder moves. On a tie only the last ply takes focus.
+    if (!step.durationMs) continue;
     keys.push({ ...keys.at(-1)!, time: step.startMs, easing: [.25, .1, .25, 1] });
     keys.push({ x: step.square.charCodeAt(0) - 97 - 3.5, y: 8 - Number(step.square[1]) - 3.5, scale: step.scale,
-      rotation: 0, time: step.startMs + step.durationMs, easing: 'hold' });
+      rotation: 0, time: end, easing: 'hold' });
   }
   const result = { camera: { keys: [...new Map(keys.map(k => [k.time, k])).values()], shakes: camera!.shakes }, steps };
   cameraCache.set(project, result); return result;

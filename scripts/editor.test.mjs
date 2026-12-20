@@ -103,3 +103,31 @@ test('reset and undo restore a clean save point regardless of object key order',
   await dirty(false);
   assert.deepEqual(parseProject(JSON.stringify(await download(page))), original);
 });
+
+test('the piece library disables sound changes for a locked A1 track', async t => {
+  const page = await editor(t);
+  const p = project();
+  p.edits.trackStates = { 'audio:sfx': { locked: true } };
+  await load(page, p);
+  await menu(page, '面板', '素材');
+  await page.getByRole('button', { name: '设置白兵' }).click();
+  for (const name of ['选择白兵走子音效', '选择白兵吃子音效', '走子音效应用到全部棋子'])
+    assert.ok(await page.getByRole('button', { name }).isDisabled());
+  assert.ok(await page.getByRole('button', { name: '选择白兵棋子图标' }).isEnabled());
+});
+
+test('MCP cannot replace audio behind a locked music reference', async t => {
+  const page = await mcpEditor(t);
+  const p = project();
+  p.edits.assets = [wave()];
+  p.edits.music = music;
+  p.edits.trackStates = { music: { locked: true } };
+  await page.evaluate(content => { window.saved = content; }, JSON.stringify(p));
+  await page.keyboard.press('Control+o');
+  await page.waitForFunction(() => document.title.startsWith('reopened.plymotion'));
+  const read = async () => (await mcp(page, 'get_project', { includeAssetData: true })).result;
+  const before = await read();
+  const reply = await mcp(page, 'update_animation', { revision: before.revision, edits: { assets: [wave(1000, .2)] } });
+  assert.match(reply.error, /已锁定/);
+  assert.deepEqual(await read(), before);
+});

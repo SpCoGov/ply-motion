@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parsePgn } from '../web/lib/game.ts';
 import { createProject, parseProject, projectSounds, serializeProject } from '../web/lib/project.ts';
+import { alignMovesToBeats, resolveCamera, cameraPose } from '../web/lib/camera-beats.ts';
+import { validateTrackChanges, editedProject } from '../web/lib/editing.ts';
+import { assignPieceAsset, assignBoardStyle } from '../web/lib/assets.ts';
+import { newOverlay } from '../web/lib/creation.ts';
 
 const game = parsePgn('1. e4 e5 *');
 test('legacy directors migrate before missing sounds are restored, exactly once', () => {
@@ -37,4 +41,52 @@ test('legacy migrations preserve existing locked sound positions and reject unkn
   assert.equal(projectSounds(parseProject(JSON.stringify(p)))[0].at, 123);
   p.director.id = 'unknown';
   assert.throws(() => parseProject(JSON.stringify(p)), /预设/);
+});
+
+test('follow camera orders the effective motion starts, resolves ties and survives reload', () => {
+  const p = createProject(game);
+  p.edits.camera = { keys: [], shakes: [], follow: { enabled: true, moves: {} } };
+  p.edits.beats = [800, 1100];
+  const aligned = { ...p, edits: alignMovesToBeats(editedProject(p)) };
+  const first = p.clips.find(c => c.effect === 'move').id;
+  const retime = startMs => {
+    const next = structuredClone(aligned);
+    next.edits.clips[first] = { startMs };
+    return resolveCamera(parseProject(serializeProject(next)));
+  };
+  const delayed = retime(1000);
+  assert.deepEqual(delayed.steps.map(s => s.ply), [2, 1]);
+  assert.deepEqual(delayed.camera.keys.map(k => k.time), [0, 640, 1140, 1240, 1740]);
+  assert.equal(cameraPose(delayed.camera, 1140).scale, 1.8);
+  assert.equal(cameraPose(delayed.camera, 1140).y, -.5);
+  assert.equal(cameraPose(delayed.camera, 1740).y, .5);
+  const tied = retime(400);
+  assert.deepEqual(tied.camera.keys.map(k => k.time), [0, 640, 1140]);
+  assert.equal(cameraPose(tied.camera, 1140).y, -.5);
+  assert.deepEqual(resolveCamera(aligned).camera.keys.map(k => k.time), [0, 340, 640, 1140]);
+});
+
+test('locked assets remain protected through indirect and shared media changes', () => {
+  const p = createProject(game);
+  const png = { id: 'custom:piece', kind: 'image', source: { kind: 'embedded', name: 'icon.png', data: 'data:image/png;base64,iVBORw0KGgo=' } };
+  assignPieceAsset(p.edits, ['wp'], 'icon', png);
+  assignBoardStyle(p.edits, 'dark', { texture: png });
+  const overlay = newOverlay(0, png.id);
+  p.edits.overlays = [overlay];
+  const attempt = (lock, change) => {
+    const before = structuredClone(p);
+    if (lock === 'overlay') before.edits.overlays[0].locked = true;
+    else before.edits.trackStates = { [lock]: { locked: true } };
+    const after = structuredClone(before);
+    change(after.edits);
+    validateTrackChanges(before, after);
+  };
+  const replace = edits => { edits.assets[0].source.data += 'AAAA'; };
+  for (const lock of ['piece:w:p:e2', 'group:w', 'board', 'overlay'])
+    assert.throws(() => attempt(lock, replace), /锁定/);
+  assert.doesNotThrow(() => attempt('group:b', replace));
+  const audio = { id: 'custom:move', kind: 'audio', source: { kind: 'embedded', name: 'a.wav', durationMs: 800, data: 'data:audio/wav;base64,AAAA' } };
+  for (const lock of ['audio:sfx', 'audio:sfx/effect/sound', 'group:audio'])
+    assert.throws(() => attempt(lock, e => assignPieceAsset(e, ['wp'], 'move', audio)), /锁定/);
+  assert.doesNotThrow(() => attempt('music', e => assignPieceAsset(e, ['wp'], 'move', audio)));
 });
