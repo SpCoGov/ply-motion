@@ -1,14 +1,15 @@
-import type { Game, Move, AnalyzedMove, Review, Project, Edits, Keyframe, AnimationPlan, Scene, ClassId, Outcome, Output } from './lib/types.ts';
+import type { Game, Move, AnalyzedMove, Review, Project, Edits, AnimationPlan, Scene, ClassId, Outcome } from './lib/types.ts';
 import type { Engine } from './lib/engine.ts';
 import { parsePgn, SAMPLE_PGN, outcomeLabel, outcomeMarkers } from './lib/game.ts';
 import { readyEngine, stopEngine, engineSnapshot, subscribeEngine, currentEngineProfile, setEngineAnalyzing, setEngineDepth } from './lib/engine-manager.ts';
-import { reviewGame, CLASSES, CLASS_INFO, winPct, formatEval, moveClass, EXPECTED_SCORE_MODEL } from './lib/review.ts';
+import { reviewGame, CLASSES, CLASS_INFO, winPct, formatEval, EXPECTED_SCORE_MODEL } from './lib/review.ts';
 import { renderBoard } from './lib/board.ts';
 import { glyphSvg, statusGlyph } from './lib/glyphs.ts';
 import { materialIcon } from './lib/material-icons.ts';
 import { createSequenceScene } from './lib/animation.ts';
 import { timeMap, locateTime, adjacentFrame, createPlayback } from './lib/playback.ts';
-import { exportVideo, videoSettings, videoSchedule } from './lib/video.ts';
+import { exportVideo, videoSchedule } from './lib/video.ts';
+import { exportDurationError, videoSettings } from './lib/video-settings.ts';
 import { createVideoPreview } from './editor/video-preview.ts';
 import { updateCameraFrame } from './editor/camera-frame.ts';
 import { createProject, parseProject, serializeProject, projectPlans, projectSounds, projectTimeMap, regenerateProject, MAX_PROJECT_BYTES } from './lib/project.ts';
@@ -72,6 +73,7 @@ type AppElements = {
   videoWidth: HTMLInputElement;
   videoHeight: HTMLInputElement;
   videoFps: HTMLSelectElement;
+  videoPlaybackRate: HTMLSelectElement;
   videoCrf: HTMLInputElement;
   videoBitrate: HTMLInputElement;
   videoSound: HTMLInputElement;
@@ -552,6 +554,7 @@ function syncOutput() {
   state.sound = project.output.sound;
   for (const key of ['width', 'height', 'fps', 'crf', 'bitrate'] as const) $<HTMLInputElement>('video' + key[0].toUpperCase() + key.slice(1)).value = String(project.output[key]);
   $('videoSound').checked = project.output.sound; $('videoPreset').value = 'custom';
+  $('videoPlaybackRate').value = String(project.output.speed);
   $('videoShowNames').checked = project.output.showNames;
   $('videoShowMove').checked = project.output.showMove;
   $('videoShowEvaluation').checked = project.output.showEvaluation;
@@ -774,17 +777,31 @@ export async function openCurrentProject(file?: File) {
 
 const readVideoSettings = () => videoSettings({ width: $('videoWidth').value, height: $('videoHeight').value,
   fps: $('videoFps').value, crf: $('videoCrf').value, bitrate: $('videoBitrate').value,
-  speed: 1, sound: $('videoSound').checked, showNames: $('videoShowNames').checked,
+  speed: $('videoPlaybackRate').value, sound: $('videoSound').checked, showNames: $('videoShowNames').checked,
   showMove: $('videoShowMove').checked, showEvaluation: $('videoShowEvaluation').checked });
+function readVideoPlan() {
+  const settings = readVideoSettings();
+  const schedule = videoSchedule(rows(), state.game.outcome, settings, projectPlans(state.project), projectSounds(state.project), projectTimeMap(state.project).duration);
+  return { settings, schedule };
+}
+// Only user changes commit output options. Refreshing an estimate is read-only.
+function changeVideoSettings() {
+  let settings;
+  try { settings = readVideoPlan().settings; }
+  catch { videoEstimate(); return; }
+  const output = { ...settings, flip: state.flip };
+  if (same(output, state.project.output)) { videoEstimate(); return; }
+  state.sound = settings.sound;
+  updateProject({ ...state.project, output });
+  if (!$('videoDialog').matches(':modal')) videoEstimate();
+}
 function videoEstimate(previewTime?: number) {
   try {
-    const settings = readVideoSettings(), schedule = videoSchedule(rows(), state.game.outcome, settings, projectPlans(state.project), projectSounds(state.project), projectTimeMap(state.project).duration);
-    const output = { ...settings, flip: state.flip };
-    if ((Object.keys(output) as (keyof Output)[]).some(key => output[key] !== state.project.output[key])) updateProject({ ...state.project, output });
-    state.sound = settings.sound;
-    $('videoEstimate').textContent = `${settings.width} × ${settings.height} · ${settings.fps} fps · ${(schedule.frames / settings.fps).toFixed(1)} 秒 · ${schedule.frames} 帧`;
+    const { settings, schedule } = readVideoPlan();
+    const limit = exportDurationError(schedule.duration);
+    $('videoEstimate').textContent = limit || `${settings.width} × ${settings.height} · ${settings.fps} fps · ${(schedule.frames / settings.fps).toFixed(1)} 秒 · ${schedule.frames} 帧`;
     $('videoCrf').disabled = settings.bitrate > 0;
-    if (!videoJob) $('startVideo').disabled = false;
+    if (!videoJob) $('startVideo').disabled = !!limit;
     if ($('videoDialog').matches(':modal')) void videoPreview?.update(state.project, settings, state.chesscom, previewTime);
   } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught)); $('videoEstimate').textContent = error.message;
     if (!videoJob) $('startVideo').disabled = true;
@@ -799,6 +816,7 @@ export function setOutputSize(width: number, height: number) {
 export function openVideoExport() {
   if (videoJob) { if (!$('videoDialog').open) $('videoDialog').show(); return; }
   if ($('videoDialog').open) $('videoDialog').close();
+  syncOutput();
   stopPlaying(); $('videoStatus').textContent = ''; $('videoStatus').className = '';
   $('videoProgress').hidden = true; $('videoMetrics').hidden = true;
   $('videoSpeed').textContent = $('videoEta').textContent = '—';
@@ -877,10 +895,9 @@ $('board').addEventListener('click', pick);
 $('board').addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(event); } });
 $('videoPreset').onchange = () => {
   if ($('videoPreset').value !== 'custom') [$('videoWidth').value, $('videoHeight').value] = $('videoPreset').value.split('x');
-  videoEstimate();
 };
 for (const id of ['videoWidth', 'videoHeight']) $(id).oninput = () => { $('videoPreset').value = 'custom'; videoEstimate(); };
-$('videoFields').addEventListener('change', () => videoEstimate());
+$('videoFields').addEventListener('change', changeVideoSettings);
 const cancelVideo = () => { videoJob?.abort(); };
 $('cancelVideo').onclick = cancelVideo;
 $('closeVideo').onclick = () => { if (videoJob) cancelVideo(); else $('videoDialog').close(); };

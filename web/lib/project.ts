@@ -4,7 +4,7 @@ import { Chess } from '../vendor/chess.ts';
 import { parsePgn } from './game.ts';
 import { buildAnimationPlan, NAG_ENTER_MS, NAG_EXIT_MS } from './animation-plan.ts';
 import { CLASS_ORDER, moveClass, moveAccuracy, expectedScore, EXPECTED_SCORE_MODEL } from './review.ts';
-import { videoSettings } from './video.ts';
+import { videoSettings } from './video-settings.ts';
 import { emptyEdits, editedProject, validateEdits, clipTimeLimit, trackState, effectTrack, propertyTrack, properties } from './editing.ts';
 import { timeMap } from './playback.ts';
 import { engineSettings } from './engine.ts';

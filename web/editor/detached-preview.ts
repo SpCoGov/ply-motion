@@ -1,5 +1,6 @@
 import type { Project } from '../lib/types.ts';
 import { createVideoRenderer } from '../lib/video.ts';
+import { previewFrameTime } from '../lib/playback.ts';
 
 export type PreviewState = { revision: number; sequence: number; timeMs: number; durationMs: number; playing: boolean; selectedObjectId: string | null; project?: Project; chesscom: boolean };
 export async function startDetachedPreview(session: string) {
@@ -10,7 +11,12 @@ export async function startDetachedPreview(session: string) {
   const send = (action: string, value?: unknown) => channel.postMessage({ action, value });
   const draw = () => {
     if (!renderer || !state || !project) return;
-    try { const t = state.timeMs / project.output.speed; renderer.render(Math.floor(t * project.output.fps / 1000) * 1000 / project.output.fps); renderer.canvas.dataset.timeMs = String(state.timeMs); }
+    try {
+      const { speed, fps } = project.output;
+      const sample = previewFrameTime(state.timeMs / speed, fps, renderer.schedule.duration);
+      renderer.render(sample);
+      renderer.canvas.dataset.timeMs = String(sample * speed);
+    }
     catch (error) { status.textContent = String(error); }
   };
   channel.onmessage = async ({ data }) => {

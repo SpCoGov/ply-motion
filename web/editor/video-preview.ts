@@ -1,6 +1,6 @@
 import type { Project, VideoSettings } from '../lib/types.ts';
 import { createVideoRenderer } from '../lib/video.ts';
-import { createPlayback } from '../lib/playback.ts';
+import { createPlayback, previewFrameTime } from '../lib/playback.ts';
 import { soundBuffers, scheduleSounds, type SoundBuffers } from '../lib/audio.ts';
 import { projectSounds } from '../lib/project.ts';
 import { materialIcon } from '../lib/material-icons.ts';
@@ -53,7 +53,7 @@ export function createVideoPreview(root: HTMLElement) {
   };
   return { dispose, async update(project: Project, output: VideoSettings, useChesscom: boolean, initialTime?: number) {
     if (initialTime === undefined && project === currentProject && useChesscom === chesscom && JSON.stringify(output) === JSON.stringify(settings)) return;
-    const time = initialTime ?? playback?.time ?? Number(seek.value);
+    const time = initialTime ?? (playback?.time ?? Number(seek.value)) * (settings?.speed ?? 1);
     dispose(); currentProject = project; settings = { ...output }; chesscom = useChesscom;
     const active = new AbortController(); job = active;
     root.setAttribute('aria-busy', 'true'); status.hidden = false; status.textContent = '正在准备预览…';
@@ -65,7 +65,7 @@ export function createVideoPreview(root: HTMLElement) {
       playback = createPlayback({ duration: view.schedule.duration,
         now: () => audio?.state === 'running' ? audio.currentTime * 1000 : performance.now(),
         sample(at) {
-          const sampled = at >= view.schedule.duration ? view.schedule.duration : Math.floor(at * settings.fps / 1000) * 1000 / settings.fps;
+          const sampled = previewFrameTime(at, settings.fps, view.schedule.duration);
           view.render(sampled); seek.value = String(at);
           clock.value = `${(at / 1000).toFixed(3)} / ${(view.schedule.duration / 1000).toFixed(3)} s`;
         },
@@ -75,7 +75,7 @@ export function createVideoPreview(root: HTMLElement) {
         },
         onState(playing) { if (!playing) stopSources(); playLabel(); },
       });
-      playback.seek(time / (initialTime !== undefined ? settings.speed : 1));
+      playback.seek(time / settings.speed);
       play.disabled = replay.disabled = seek.disabled = false; status.hidden = true;
     } catch (error) {
       if (!active.signal.aborted) dispose(`预览失败：${error instanceof Error ? error.message : error}`);

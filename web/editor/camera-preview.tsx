@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { IDockviewPanelProps } from 'dockview-react';
 import { getCurrentProject, openVideoExport, seekTime, stepFrame, togglePlaying } from '../app.ts';
 import { createVideoRenderer } from '../lib/video.ts';
+import { previewFrameTime } from '../lib/playback.ts';
 import { useEditor } from './store';
 import { Button } from './ui/button';
 import { MaterialIcon as Icon } from './ui/material-icon';
@@ -19,7 +20,7 @@ export function CameraPreview({ api }: IDockviewPanelProps) {
     const draw = () => {
       if (!renderer || job.signal.aborted || !clock.current || !host.isConnected) return;
       const state = useEditor.getState(), time = state.timeMs / settings.speed;
-      const sample = time >= renderer.schedule.duration ? renderer.schedule.duration : Math.floor(time * settings.fps / 1000) * 1000 / settings.fps;
+      const sample = previewFrameTime(time, settings.fps, renderer.schedule.duration);
       clock.current.value = `${(state.timeMs / 1000).toFixed(3)} / ${(state.durationMs / 1000).toFixed(3)} s`;
       if (sample === lastTime) return;
       try {

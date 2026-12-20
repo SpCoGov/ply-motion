@@ -6,6 +6,9 @@ import { alignMovesToBeats, resolveCamera, cameraPose } from '../web/lib/camera-
 import { validateTrackChanges, editedProject } from '../web/lib/editing.ts';
 import { assignPieceAsset, assignBoardStyle } from '../web/lib/assets.ts';
 import { newOverlay } from '../web/lib/creation.ts';
+import { previewFrameTime, frameTime } from '../web/lib/playback.ts';
+import { videoSchedule } from '../web/lib/video.ts';
+import { exportDurationError } from '../web/lib/video-settings.ts';
 
 const game = parsePgn('1. e4 e5 *');
 test('legacy directors migrate before missing sounds are restored, exactly once', () => {
@@ -89,4 +92,25 @@ test('locked assets remain protected through indirect and shared media changes',
   for (const lock of ['audio:sfx', 'audio:sfx/effect/sound', 'group:audio'])
     assert.throws(() => attempt(lock, e => assignPieceAsset(e, ['wp'], 'move', audio)), /锁定/);
   assert.doesNotThrow(() => attempt('music', e => assignPieceAsset(e, ['wp'], 'move', audio)));
+});
+
+test('preview is unbounded but only videos up to 10 minutes can be encoded', () => {
+  const p = createProject(game);
+  const schedule = speed => videoSchedule(game.moves, null, { ...p.output, speed }, null, [], 600001);
+  assert.equal(schedule(1).duration, 600001);
+  assert.match(exportDurationError(schedule(1).duration), /10 分钟/);
+  assert.equal(exportDurationError(600000), '');
+  assert.equal(exportDurationError(schedule(2).duration), '');
+});
+
+test('frame sampling uses the exact settled frame at the end, including fractional speeds', () => {
+  for (const fps of [24, 25, 30, 50, 60]) {
+    for (const speed of [.5, 1, 1.5, 2]) {
+      const duration = 1571 / speed;
+      assert.equal(previewFrameTime(duration, fps, duration), duration);
+      assert.equal(previewFrameTime(duration + 5, fps, duration), duration);
+      assert.equal(previewFrameTime(frameTime(7, fps), fps, duration), frameTime(7, fps));
+      assert.equal(previewFrameTime(frameTime(7.5, fps), fps, duration), frameTime(7, fps));
+    }
+  }
 });

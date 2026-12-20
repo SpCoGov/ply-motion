@@ -131,3 +131,42 @@ test('MCP cannot replace audio behind a locked music reference', async t => {
   assert.match(reply.error, /已锁定/);
   assert.deepEqual(await read(), before);
 });
+
+test('viewing export options preserves a saved speed and changing speed is undoable', async t => {
+  const page = await editor(t);
+  const p = project();
+  p.output.speed = 1.5;
+  await load(page, p);
+  const open = () => menu(page, '导出', '导出视频…');
+  const close = () => page.locator('#closeVideo').click();
+  const rate = page.getByRole('combobox', { name: '导出倍速', exact: true });
+  await open();
+  assert.equal(await rate.inputValue(), '1.5');
+  await close();
+  assert.doesNotMatch(await page.title(), /●/);
+  assert.deepEqual(await download(page), p);
+  await open();
+  await rate.selectOption('2');
+  await close();
+  await page.waitForFunction(() => document.title.startsWith('●'));
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => !document.title.startsWith('●'));
+  assert.deepEqual(await download(page), p);
+});
+
+test('a long timeline can be previewed and sped up to fit the export budget', async t => {
+  const page = await editor(t);
+  const p = project();
+  p.edits.camera = { keys: [{ x: 0, y: 0, scale: 1, rotation: 0, time: 600001, easing: 'linear' }], shakes: [] };
+  await load(page, p);
+  await menu(page, '面板', '镜头预览');
+  await page.locator('.camera-preview-frame canvas').waitFor();
+  await menu(page, '导出', '导出视频…');
+  await page.locator('#videoPreview canvas').waitFor();
+  assert.ok(await page.locator('#startVideo').isDisabled());
+  assert.match(await page.locator('#videoEstimate').innerText(), /10 分钟/);
+  await page.getByRole('combobox', { name: '导出倍速', exact: true }).selectOption('2');
+  assert.ok(await page.locator('#startVideo').isEnabled());
+  await page.locator('#closeVideo').click();
+  assert.equal((await download(page)).output.speed, 2);
+});
