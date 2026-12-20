@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { beginEdit, editProject, finishEdit, seekTime, setFollow, selectBeat, deleteTimelineSelection } from '../app.ts';
+import { beginEdit, editProject, scheduleDrag, finishEdit, seekTime, setFollow, selectBeat, deleteTimelineSelection } from '../app.ts';
 import type { Edits } from '../lib/types.ts';
 import { trackState } from '../lib/editing.ts';
 import { resolveCamera } from '../lib/camera-beats.ts';
@@ -24,7 +24,12 @@ export function TimeMarker({ time, duration = 0, label, scale = 1, start, rangeE
       const playhead = useEditor.getState().timeMs;
       beginEdit(); setFollow(false); drag.current = { x: e.clientX, time, value: time, playhead, scroll: lane.scrollLeft, scale: rangeEnd === undefined ? scale : lane.clientWidth / (rangeEnd - start), lane }; e.currentTarget.setPointerCapture(e.pointerId); seekTime(time);
     }}
-    onPointerMove={e => { const d = drag.current; if (!d) return; if (!useEditor.getState().editing) { end(true); return; } const value = bounded(d.time + (e.clientX - d.x + d.lane.scrollLeft - d.scroll) / d.scale); if (!editProject(edits => change(edits, value), true)) { d.value = value; seekTime(value); } }}
+    onPointerMove={e => {
+      const d = drag.current; if (!d) return;
+      if (!useEditor.getState().editing) { end(true); return; }
+      const value = bounded(d.time + (e.clientX - d.x + d.lane.scrollLeft - d.scroll) / d.scale);
+      scheduleDrag(() => { if (!editProject(edits => change(edits, value), true)) { d.value = value; seekTime(value); } });
+    }}
     onPointerUp={() => end()} onPointerCancel={() => end(true)} onLostPointerCapture={() => end(true)}
     onClick={e => { if (e.detail === 0) { if (beat) selectBeat(time, e.shiftKey || e.ctrlKey || e.metaKey); seekTime(time); } }}
     onKeyDown={e => {

@@ -26,6 +26,11 @@ export function locateTime(map: TimeMap, time: number) {
 }
 
 export const frameTime = (frame: number, fps: number) => frame * 1000 / fps;
+// Export includes the settled end position even when it falls between frame boundaries.
+export function previewFrameTime(time: number, fps: number, duration: number) {
+  if (time >= duration - 1e-7) return duration;
+  return frameTime(Math.max(0, Math.floor(time * fps / 1000 + 1e-7)), fps);
+}
 export const snapTime = (time: number, fps: number) => frameTime(Math.round(time * fps / 1000), fps);
 export function adjacentFrame(time: number, direction: number, fps: number) {
   const frame = time * fps / 1000;

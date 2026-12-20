@@ -1,21 +1,24 @@
-import type { Game, Move, AnalyzedMove, Review, Project, Edits, Keyframe, AnimationPlan, Scene, ClassId, Outcome, Output } from './lib/types.ts';
+import type { Game, Move, AnalyzedMove, Review, Project, Edits, AnimationPlan, Scene, ClassId, Outcome } from './lib/types.ts';
 import type { Engine } from './lib/engine.ts';
 import { parsePgn, SAMPLE_PGN, outcomeLabel, outcomeMarkers } from './lib/game.ts';
 import { readyEngine, stopEngine, engineSnapshot, subscribeEngine, currentEngineProfile, setEngineAnalyzing, setEngineDepth } from './lib/engine-manager.ts';
-import { reviewGame, CLASSES, CLASS_INFO, winPct, formatEval, moveClass, EXPECTED_SCORE_MODEL } from './lib/review.ts';
+import { reviewGame, CLASSES, CLASS_INFO, winPct, formatEval, EXPECTED_SCORE_MODEL } from './lib/review.ts';
 import { renderBoard } from './lib/board.ts';
 import { glyphSvg, statusGlyph } from './lib/glyphs.ts';
 import { materialIcon } from './lib/material-icons.ts';
 import { createSequenceScene } from './lib/animation.ts';
 import { timeMap, locateTime, adjacentFrame, createPlayback } from './lib/playback.ts';
-import { exportVideo, videoSettings, videoSchedule } from './lib/video.ts';
+import { exportVideo, videoSchedule } from './lib/video.ts';
+import { exportDurationError, videoSettings } from './lib/video-settings.ts';
 import { createVideoPreview } from './editor/video-preview.ts';
 import { updateCameraFrame } from './editor/camera-frame.ts';
 import { createProject, parseProject, serializeProject, projectPlans, projectSounds, projectTimeMap, regenerateProject, MAX_PROJECT_BYTES } from './lib/project.ts';
-import { soundWaveforms, soundBuffers, scheduleSounds } from './lib/audio.ts';
-import { editedProject, emptyEdits, validateEdits, validateTrackChanges, applyVisuals, createHistory, removable, copyable, properties, sampleTrack, trackState, effectTrack } from './lib/editing.ts';
+import { soundWaveforms, scheduleSounds } from './lib/audio.ts';
+import { checkProjectMedia } from './lib/assets.ts';
+import { editedProject, applyEdit, validateTrackChanges, applyVisuals, createHistory, removable, copyable, properties, sampleTrack, trackState, effectTrack } from './lib/editing.ts';
 import { objectProperties, type PropertySource } from './lib/object-properties.ts';
 import { validateMcpArguments } from './lib/mcp.ts';
+import { same } from './lib/value.ts';
 
 type AppElements = {
   openImport: HTMLButtonElement;
@@ -61,6 +64,7 @@ type AppElements = {
   pgnFile: HTMLInputElement;
   projectFile: HTMLInputElement;
   unsavedDialog: HTMLDialogElement;
+  archiveDialog: HTMLDialogElement;
   videoDialog: HTMLDialogElement;
   videoForm: HTMLFormElement;
   closeVideo: HTMLButtonElement;
@@ -70,6 +74,7 @@ type AppElements = {
   videoWidth: HTMLInputElement;
   videoHeight: HTMLInputElement;
   videoFps: HTMLSelectElement;
+  videoPlaybackRate: HTMLSelectElement;
   videoCrf: HTMLInputElement;
   videoBitrate: HTMLInputElement;
   videoSound: HTMLInputElement;
@@ -105,7 +110,8 @@ let evalFrame = 0, displayedCp: number | null = null, evalTarget: string | null 
 let soundEpoch = 0, pendingPlay = false;
 let playbackNow = () => performance.now();
 const history = createHistory();
-let editBase: Project | null = null, editDirty = false, savedProject: Project | null = null;
+let editBase: Project | null = null, savedProject: Project | null = null;
+const hasChanges = () => !same(state.project, savedProject);
 const sounding = new Set<AudioScheduledSourceNode>();
 let buffers: Awaited<ReturnType<typeof soundWaveforms>> = {};
 const rows = (): (Move & Partial<AnalyzedMove>)[] => state.review?.moves || state.game.moves;
@@ -126,29 +132,51 @@ export const editorSnapshot = () => ({ moves: state.game ? rows() : [], move: st
   selectedClipIds: state.selectedClipIds, selectedBeatTimes: state.selectedBeatTimes, selectedProperty: state.selectedProperty, selectedKeyTime: state.selectedKeyTime, autoKey: state.autoKey, canUndo: history.canUndo, canRedo: history.canRedo, editing: !!editBase,
   dirty: state.dirty, projectName: state.projectName, fileBusy: state.fileBusy });
 export function subscribeEditor(listener: (snapshot: ReturnType<typeof editorSnapshot>) => void) { editorListeners.add(listener); return () => editorListeners.delete(listener); }
-function notifyEditor() { currentMcpRevision(); for (const listener of editorListeners) listener(editorSnapshot()); }
-function updateProject(project: Project) { history.push(state.project, project); state.project = project; state.dirty = true; notifyEditor(); }
-export function beginEdit() { if (!editBase) { stopPlaying(); editBase = state.project; editDirty = state.dirty; notifyEditor(); } }
+function notifyEditor() {
+  currentMcpRevision();
+  const snapshot = editorSnapshot();
+  for (const listener of editorListeners) listener(snapshot);
+}
+function updateProject(project: Project) { history.push(state.project, project); state.project = project; state.dirty = hasChanges(); notifyEditor(); }
+export function beginEdit() { if (!editBase) { stopPlaying(); editBase = state.project; notifyEditor(); } }
+// Each drag computes an absolute change relative to editBase. Only the last
+// pointer position in a frame is needed. Save and pointer-up must flush it.
+let pendingDrag: { frame: number; apply: () => void } | undefined;
+export function scheduleDrag(apply: () => void) {
+  if (!editBase) return;
+  if (pendingDrag) pendingDrag.apply = apply;
+  else pendingDrag = { apply, frame: requestAnimationFrame(() => flushDrag()) };
+}
+function flushDrag(cancel = false) {
+  const update = pendingDrag;
+  if (!update) return;
+  pendingDrag = undefined;
+  cancelAnimationFrame(update.frame);
+  if (!cancel && editBase) update.apply();
+}
 export function finishEdit(cancel = false) {
+  flushDrag(cancel);
   if (!editBase) return;
   const before = editBase; editBase = null;
-  if (cancel) { state.project = before; state.dirty = editDirty; rebuildPreview(); }
-  else if (JSON.stringify(before.edits) !== JSON.stringify(state.project.edits)) { history.push(before, state.project); state.dirty = true; }
-  else { state.project = before; state.dirty = editDirty; }
-  notifyEditor();
+  if (cancel || same(before.edits, state.project.edits)) state.project = before;
+  else history.push(before, state.project);
+  state.dirty = hasChanges();
+  if (cancel) rebuildPreview();
+  else notifyEditor();
 }
 function rebuildPreview() {
   const beats = new Set(state.project.edits.beats);
   state.selectedBeatTimes = state.selectedBeatTimes.filter(time => beats.has(time));
-  const time = state.timeMs; configurePlayback(); playback.seek(time); samplePosition(state.timeMs, true);
+  const time = state.timeMs; configurePlayback(); playback.seek(time);
 }
 export function editProject(change: (edits: Edits) => void, fromStart = false) {
   const own = !editBase; if (own) beginEdit();
   const source = fromStart ? editBase : state.project;
   try {
-    const edits = structuredClone(source!.edits || emptyEdits()); change(edits);
-    const project: Project = { ...source!, edits };
-    validateEdits(project); validateTrackChanges(source!, project); state.project = project; state.dirty = true; rebuildPreview(); if (own) finishEdit();
+    state.project = applyEdit(source!, change);
+    state.dirty = true;
+    rebuildPreview();
+    if (own) finishEdit();
   } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught)); if (own) finishEdit(true); message(error.message); return error.message; }
 }
 export function regenerateAnimation(moveId?: string) {
@@ -165,9 +193,8 @@ export function addBeatAtPlayhead() {
   if (state.fileBusy || editBase) return;
   const time = state.timeMs, beats = state.project.edits.beats || [];
   if (beats.some(t => Math.abs(t - time) < .0001)) return;
-  const project = { ...state.project, edits: { ...state.project.edits, beats: [...beats, time].sort((a, b) => a - b) } };
   try {
-    validateEdits(project); validateTrackChanges(state.project, project);
+    const project = applyEdit(state.project, e => { e.beats = [...beats, time].sort((a, b) => a - b); });
     // Marking a beat does not change animation timing or restart playing audio.
     updateProject(project);
   } catch (error) { const text = error instanceof Error ? error.message : String(error); message(text); return text; }
@@ -199,12 +226,12 @@ export function undoEdit(redo = false) {
   if (editBase) { finishEdit(true); return; }
   const project = redo ? history.redo(state.project) : history.undo(state.project);
   if (project === state.project) return;
-  state.project = project; state.dirty = !savedProject || (Object.keys(project) as (keyof Project)[]).some(k => k === 'edits' ? JSON.stringify(project.edits) !== JSON.stringify(savedProject!.edits) : project[k] !== savedProject![k]);
+  state.project = project; state.dirty = hasChanges();
   state.review = project.analysis?.review || null; state.flip = project.output.flip;
   syncOutput(); renderMoves();
   if (state.review) renderReviewStatus();
   else { $('engineStatus').textContent = `${currentEngineProfile().name} · 就绪`; $('analyze').textContent = '开始分析'; $('progressText').textContent = '等待分析'; $('progress').value = 0; }
-  rebuildPreview(); notifyEditor();
+  rebuildPreview();
 }
 export function setAutoKey(value: boolean) { state.autoKey = value; state.selectedKeyTime = null; notifyEditor(); }
 export function selectKey(property: string, time: number | null) {
@@ -442,7 +469,6 @@ function renderPosition() {
     if (top < $('moves').scrollTop || top + selected.offsetHeight > $('moves').scrollTop + $('moves').clientHeight) $('moves').scrollTop = top - $('moves').clientHeight / 2;
   }
   renderEvaluation(move);
-  notifyEditor();
 }
 function cancelMotion() {
   state.motion?.scene.dispose(); state.motion = null; staticKey = null;
@@ -451,8 +477,9 @@ function cancelMotion() {
 function configurePlayback() {
   stopPlaying(); cancelMotion();
   plans = projectPlans(state.project); map = projectTimeMap(state.project);
+  let initial = true;
   playback = createPlayback({ duration: map.duration,
-    sample: time => samplePosition(time),
+    sample(time) { samplePosition(time, initial); initial = false; },
     now: () => playbackNow(),
     onStart: (time, end, speed, anchor) => {
       stopSounds();
@@ -548,11 +575,13 @@ function syncOutput() {
   state.sound = project.output.sound;
   for (const key of ['width', 'height', 'fps', 'crf', 'bitrate'] as const) $<HTMLInputElement>('video' + key[0].toUpperCase() + key.slice(1)).value = String(project.output[key]);
   $('videoSound').checked = project.output.sound; $('videoPreset').value = 'custom';
+  $('videoPlaybackRate').value = String(project.output.speed);
   $('videoShowNames').checked = project.output.showNames;
   $('videoShowMove').checked = project.output.showMove;
   $('videoShowEvaluation').checked = project.output.showEvaluation;
 }
 function loadGame(game: Game, project = createProject(game, { chesscom: state.chesscom }), path: string | null = null, name = '未命名工程', dirty = true) {
+  flushDrag(true);
   cancelAnimationFrame(evalFrame); evalFrame = 0; displayedCp = null; evalTarget = null;
   cancelAnalysis(); stopPlaying(); cancelMotion(); state.job = null; setEngineAnalyzing(false);
   state.game = game; state.review = project.analysis?.review || null; state.ply = 0;
@@ -572,7 +601,7 @@ function loadGame(game: Game, project = createProject(game, { chesscom: state.ch
   syncEngineControls();
   state.selectedObjectId = null; state.selectedClipId = null; state.selectedClipIds = []; state.selectedBeatTimes = []; state.selectedProperty = null; state.selectedKeyTime = null;
   selectedPropertySource = null;
-  configurePlayback(); renderMoves(); samplePosition(0, true);
+  configurePlayback(); renderMoves(); playback.seek(0);
 }
 function renderReviewStatus() {
   const result = state.review!;
@@ -582,12 +611,15 @@ function renderReviewStatus() {
   $('opening').title = $('opening').textContent;
   $('nagSource').textContent = result.scoreModel === EXPECTED_SCORE_MODEL ? '引擎标记' : '旧分析 · 请重新分析';
 }
-export function executeMcpTool(name: string, value: unknown) {
+export async function executeMcpTool(name: string, value: unknown, isActive = () => true) {
   const args = validateMcpArguments(name, value);
-  if (name !== 'get_project') {
+  const checkRequest = () => {
+    if (!isActive()) throw new Error('MCP 已关闭或请求已过期');
+    if (name === 'get_project') return;
     if (state.fileBusy || editBase || state.job) throw new Error('编辑器忙碌，请在当前操作完成后重试');
     if ('revision' in args && args.revision !== currentMcpRevision()) throw new Error('工程已改变，请重新读取 get_project 后再修改');
-  }
+  };
+  checkRequest();
   if (name === 'set_pgn') {
     const game = parsePgn(args.pgn as string), project = createProject(game, { chesscom: state.chesscom });
     if (state.dirty && args.replaceUnsaved !== true) throw new Error('当前工程有未保存修改；需要 replaceUnsaved=true 才能替换');
@@ -595,6 +627,8 @@ export function executeMcpTool(name: string, value: unknown) {
   } else if (name === 'update_animation') {
     const candidate = parseProject(JSON.stringify({ ...state.project, edits: { ...state.project.edits, ...(args.edits as Partial<Edits>) } }));
     validateTrackChanges(state.project, candidate);
+    await checkProjectMedia(candidate, state.project);
+    checkRequest();
     const error = editProject(edits => Object.assign(edits, candidate.edits));
     if (error) throw new Error(error);
   } else if (name === 'seek_timeline') {
@@ -640,7 +674,7 @@ async function analyze() {
     const project = regenerateProject(state.project, { analysis: { review: result, depth: settings.depth, engine: job.engine.name, settings } });
     state.review = result; updateProject(project);
     renderReviewStatus();
-    const time = state.timeMs; configurePlayback(); renderMoves(); playback.seek(time); samplePosition(state.timeMs, true);
+    const time = state.timeMs; configurePlayback(); renderMoves(); playback.seek(time);
     message(project.edits.pending?.length ? `分析完成，${project.edits.pending.length} 项修改暂未匹配，已保留待处理。` : '分析完成，点击步序即可查看着法。');
   } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught));
     if (state.job !== job) return;
@@ -671,6 +705,7 @@ export async function saveCurrentProject(saveAs = false) {
   const project = state.project, previousBusy = state.fileBusy;
   savingProject = true; state.fileBusy = true; notifyEditor();
   try {
+    await checkProjectMedia(project, savedProject);
     const content = serializeProject(project);
     if (window.__TAURI__) {
       const path = await window.__TAURI__.core.invoke<string | null>('save_project', { content, path: saveAs ? null : state.projectPath });
@@ -680,12 +715,35 @@ export async function saveCurrentProject(saveAs = false) {
       const name = state.projectName.endsWith('.plymotion') ? state.projectName : `${state.projectName}.plymotion`;
       downloadFile(content, name, 'application/json'); state.projectName = name;
     }
-    savedProject = project; state.dirty = state.project !== project;
+    savedProject = project; state.dirty = hasChanges();
     message(state.dirty ? '已保存快照；保存期间产生的新修改仍未保存。' : window.__TAURI__ ? '工程已保存。' : '工程副本已下载。');
     return !state.dirty;
   } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught)); message(`保存工程失败：${error.message || error}`); return false; }
   finally { savingProject = false; state.fileBusy = previousBusy; notifyEditor(); }
 }
+type AssetReport = { files: { file: string; name: string; bytes: number }[]; backup: string | null };
+export async function organizeProjectAssets() {
+  if (!window.__TAURI__ || state.fileBusy) return;
+  const path = state.projectPath;
+  if (!path || state.dirty || editBase) { message('请先保存工程，再整理未引用素材。'); return; }
+  state.fileBusy = true; notifyEditor();
+  try {
+    const { files } = await window.__TAURI__.core.invoke<AssetReport>('organize_project_assets', { path, confirmed: null });
+    if (!files.length) { message('没有找到可整理的未引用素材。'); return; }
+    const dialog = $('archiveDialog');
+    const bytes = files.reduce((n, f) => n + f.bytes, 0);
+    $('archiveSummary').textContent = `发现 ${files.length} 个未引用素材，共 ${bytes.toLocaleString()} 字节。确认后会在工程旁新建备份目录。`;
+    $('archiveFiles').textContent = files.map(f => `${f.name}  ·  ${f.file}`).join('\n');
+    dialog.returnValue = 'cancel'; dialog.showModal();
+    await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    if (dialog.returnValue !== 'archive') return;
+    if (path !== state.projectPath || state.dirty || editBase) { message('工程已改变，请保存后重新整理。'); return; }
+    const { backup } = await window.__TAURI__.core.invoke<AssetReport>('organize_project_assets', { path, confirmed: files.map(f => f.file) });
+    message(backup ? `已将 ${files.length} 个素材移入备份目录 ${backup}` : '没有找到可整理的未引用素材。');
+  } catch (error) { message(`整理素材失败：${error instanceof Error ? error.message : error}`); }
+  finally { state.fileBusy = false; notifyEditor(); }
+}
+
 function sameProjectPath(a: string, b: string) {
   if (a === b) return true;
   // The Windows picker and WebView2 can disagree on drive case and separators.
@@ -704,13 +762,7 @@ async function confirmProjectReplacement(openingPath: string | null = null) {
   return !openingPath || !state.projectPath || !sameProjectPath(openingPath, state.projectPath);
 }
 async function checkProjectAssets(project: Project) {
-  await Promise.all((project.edits.assets || []).filter(a => a.kind === 'image').map(async asset => {
-    if (asset.source.kind !== 'embedded') throw new Error('图片素材来源无效。');
-    const image = new Image(); image.src = asset.source.data;
-    await image.decode().catch(() => { throw new Error(`无法读取图片素材：${asset.source.kind === 'embedded' ? asset.source.name : asset.id}`); });
-    if (image.naturalWidth > 1024 || image.naturalHeight > 1024) throw new Error('工程的图片素材尺寸超过 1024 像素。');
-  }));
-  await soundBuffers(new OfflineAudioContext(1, 1, 48000), false, undefined, project);
+  await checkProjectMedia(project);
   const source = project.assets.find(a => a.id === 'pieces')!.source;
   if (source.kind !== 'builtin' || source.id !== 'chesscom-neo') return;
   const paths = ['manifest.json', ...['w', 'b'].flatMap(color => ['k', 'q', 'r', 'b', 'n', 'p'].map(piece => `pieces/${color}${piece}.png`)), 'sounds/move.mp3', 'sounds/capture.mp3'];
@@ -770,17 +822,31 @@ export async function openCurrentProject(file?: File) {
 
 const readVideoSettings = () => videoSettings({ width: $('videoWidth').value, height: $('videoHeight').value,
   fps: $('videoFps').value, crf: $('videoCrf').value, bitrate: $('videoBitrate').value,
-  speed: 1, sound: $('videoSound').checked, showNames: $('videoShowNames').checked,
+  speed: $('videoPlaybackRate').value, sound: $('videoSound').checked, showNames: $('videoShowNames').checked,
   showMove: $('videoShowMove').checked, showEvaluation: $('videoShowEvaluation').checked });
+function readVideoPlan() {
+  const settings = readVideoSettings();
+  const schedule = videoSchedule(rows(), state.game.outcome, settings, projectPlans(state.project), projectSounds(state.project), projectTimeMap(state.project).duration);
+  return { settings, schedule };
+}
+// Only user changes commit output options. Refreshing an estimate is read-only.
+function changeVideoSettings() {
+  let settings;
+  try { settings = readVideoPlan().settings; }
+  catch { videoEstimate(); return; }
+  const output = { ...settings, flip: state.flip };
+  if (same(output, state.project.output)) { videoEstimate(); return; }
+  state.sound = settings.sound;
+  updateProject({ ...state.project, output });
+  if (!$('videoDialog').matches(':modal')) videoEstimate();
+}
 function videoEstimate(previewTime?: number) {
   try {
-    const settings = readVideoSettings(), schedule = videoSchedule(rows(), state.game.outcome, settings, projectPlans(state.project), projectSounds(state.project), projectTimeMap(state.project).duration);
-    const output = { ...settings, flip: state.flip };
-    if ((Object.keys(output) as (keyof Output)[]).some(key => output[key] !== state.project.output[key])) updateProject({ ...state.project, output });
-    state.sound = settings.sound;
-    $('videoEstimate').textContent = `${settings.width} × ${settings.height} · ${settings.fps} fps · ${(schedule.frames / settings.fps).toFixed(1)} 秒 · ${schedule.frames} 帧`;
+    const { settings, schedule } = readVideoPlan();
+    const limit = exportDurationError(schedule.duration);
+    $('videoEstimate').textContent = limit || `${settings.width} × ${settings.height} · ${settings.fps} fps · ${(schedule.frames / settings.fps).toFixed(1)} 秒 · ${schedule.frames} 帧`;
     $('videoCrf').disabled = settings.bitrate > 0;
-    if (!videoJob) $('startVideo').disabled = false;
+    if (!videoJob) $('startVideo').disabled = !!limit;
     if ($('videoDialog').matches(':modal')) void videoPreview?.update(state.project, settings, state.chesscom, previewTime);
   } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught)); $('videoEstimate').textContent = error.message;
     if (!videoJob) $('startVideo').disabled = true;
@@ -795,6 +861,7 @@ export function setOutputSize(width: number, height: number) {
 export function openVideoExport() {
   if (videoJob) { if (!$('videoDialog').open) $('videoDialog').show(); return; }
   if ($('videoDialog').open) $('videoDialog').close();
+  syncOutput();
   stopPlaying(); $('videoStatus').textContent = ''; $('videoStatus').className = '';
   $('videoProgress').hidden = true; $('videoMetrics').hidden = true;
   $('videoSpeed').textContent = $('videoEta').textContent = '—';
@@ -873,10 +940,9 @@ $('board').addEventListener('click', pick);
 $('board').addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(event); } });
 $('videoPreset').onchange = () => {
   if ($('videoPreset').value !== 'custom') [$('videoWidth').value, $('videoHeight').value] = $('videoPreset').value.split('x');
-  videoEstimate();
 };
 for (const id of ['videoWidth', 'videoHeight']) $(id).oninput = () => { $('videoPreset').value = 'custom'; videoEstimate(); };
-$('videoFields').addEventListener('change', () => videoEstimate());
+$('videoFields').addEventListener('change', changeVideoSettings);
 const cancelVideo = () => { videoJob?.abort(); };
 $('cancelVideo').onclick = cancelVideo;
 $('closeVideo').onclick = () => { if (videoJob) cancelVideo(); else $('videoDialog').close(); };

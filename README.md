@@ -27,7 +27,8 @@ cargo install tauri-cli --version "^2" --locked
 | --- | --- |
 | `pnpm frontend:dev` | 浏览器开发预览 |
 | `pnpm typecheck` | TypeScript 类型检查 |
-| `pnpm test:project` | 构建前端并测试工程打开与拖入流程，首次运行前执行 `pnpm exec playwright install chromium` |
+| `pnpm test:project` | 构建前端并运行工程往返、时间线、预览与 MCP 回归测试。首次运行前执行 `pnpm exec playwright install chromium` |
+| `cargo test --locked` | 运行桌面工程读写、素材整理与 MCP 请求边界测试 |
 | `pnpm frontend:build` | 构建前端到 `dist/` |
 | `pnpm build` | 构建前端和 `target/release/ply-motion.exe` |
 | `cargo tauri build` | 构建桌面安装包 |
@@ -41,7 +42,13 @@ cargo install tauri-cli --version "^2" --locked
 
 桌面版的自定义素材保存在同名 `.assets` 目录，复制工程时需一并复制。浏览器预览使用内嵌素材的单文件副本。
 
+更换素材后，旧文件可能仍被其他工程使用。保存后可在「工程 → 整理未引用素材…」查看清单。应用会检查同目录下的 `.plymotion` 工程，确认后将未引用的文件移入新建的 `.assets-backup-编号` 目录。其他目录和旧备份不在检查范围内。需要恢复时，将所需文件复制回原 `.assets` 目录即可。
+
 点击棋子或时间线片段，在属性面板修改坐标、缩放、旋转、透明度及关键帧。支持暂停、拖动时间尺和使用 `,` / `.` 逐帧定位。「面板」菜单可打开镜头、音乐卡点、素材和构图编辑面板。
+
+跟随走子自动对焦按实际动作起点排序，同时开始时优先跟随后一手。单独移动走子片段会保留已卡点的独立音效。锁定音轨后，替换它使用的音频或更改相关棋子音效也会被阻止。
+
+镜头预览可以查看超过 10 分钟的工程。单次导出按成片时长限制在 10 分钟内，可在「导出 → 导出视频…」选择 0.5、1、1.5 或 2 倍速。只打开窗口查看估算不会修改工程。
 
 ## MCP 接入
 
@@ -65,6 +72,10 @@ cargo install tauri-cli --version "^2" --locked
 先调用 `get_project` 获取工程、对象／片段 ID 和 `revision`，再使用 `set_pgn`、`update_animation`、`seek_timeline`、`undo` 或 `redo`。修改操作使用最新 `revision`；用户在界面修改后需重新读取。替换未保存工程还需 `replaceUnsaved: true`。
 
 `update_animation` 的每个顶层字段会整体替换，未传入字段保留；修改某个对象时需合并并传回已有的 `project.edits.objects`。时间以毫秒表示，缓动支持 `"linear"`、`"hold"` 或四个数字的贝塞尔数组。MCP 修改支持轨道锁定和撤销，完成后需在应用中保存；导入新 PGN 会重置原动画、分析和撤销历史。
+
+单次 MCP 请求的 UTF-8 JSON 上限为 4 MiB，包含 Base64 和所有字段。超限时当前请求返回错误，后续请求可继续使用。编辑器支持的单个原始素材上限为 16 MiB，工程内嵌的素材数据合计上限为 48 MiB。新增的音频须能解码，且声明时长与解码结果相差不超过 1 毫秒。
+
+如需编辑较大的音乐文件，先在「镜头与卡点」面板导入音乐，再用 `get_project` 读取 `revision` 和 `project.edits.music`。调用 `update_animation` 时保留音乐的 `assetId` 及其余设置，仅传修改后的 `edits.music`，省略 `edits.assets` 即可复用原文件。
 
 ## 本地素材
 

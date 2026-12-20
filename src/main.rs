@@ -54,6 +54,7 @@ fn main() {
             engine::stop_engine,
             project::open_project,
             project::save_project,
+            project::archive::organize_project_assets,
             project::project_ready,
             project::close_project_window,
             video::pick_ffmpeg,

@@ -1,30 +1,10 @@
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { chromium } from 'playwright';
+import { test } from 'node:test';
 import { parsePgn } from '../web/lib/game.ts';
 import { createProject, serializeProject } from '../web/lib/project.ts';
-import { startServer } from './serve.mjs';
+import { editor } from './editor-fixture.mjs';
 
 const content = serializeProject(createProject(parsePgn('1. e4 e5 *')));
-let server, browser;
-before(async () => {
-  process.env.TEST_DIST = '1';
-  server = await startServer(0);
-  browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
-});
-after(async () => {
-  await browser?.close();
-  server?.close();
-});
-
-async function editor(t) {
-  const page = await browser.newPage();
-  t.after(() => page.close());
-  page.setDefaultTimeout(8000);
-  await page.goto('http://127.0.0.1:' + server.address().port);
-  await page.locator('.editor-shell').waitFor();
-  return page;
-}
 
 async function drop(page, name, text = content) {
   await page.evaluate(({ name, text }) => {

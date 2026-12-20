@@ -1,7 +1,8 @@
-import type { Project, Edits, Clip, Effect, Easing, Keyframe, BoardElement } from './types.ts';
+import type { Project, Edits, Clip, Effect, Easing, Keyframe, BoardElement, PieceKey, PieceAssetField } from './types.ts';
 import { validateCreation } from './creation.ts';
+import { same } from './value.ts';
 import { EFFECTS } from './types.ts';
-import { PIECE_KEYS, configuredAsset, audioPieceKey, validateEmbeddedAsset, MAX_EMBEDDED_DATA } from './assets.ts';
+import { PIECE_KEYS, configuredAsset, audioPieceKey, validateEmbeddedAsset, MAX_EMBEDDED_DATA, cloneEdits } from './assets.ts';
 import { cameraPose, resolveCamera, validateCameraBeats } from './camera-beats.ts';
 // Saved edits contain only user changes; the generated chess facts stay intact.
 export const properties: Record<string, { label: string; unit: string; value: number; min: number; max: number; step: number }> = {
@@ -33,9 +34,33 @@ export function trackState(project: Project, id: string) {
   return result;
 }
 
+export function pieceAssetLocked(project: Project, key: PieceKey, field: PieceAssetField) {
+  if (field !== 'icon') return trackState(project, effectTrack('audio:sfx', 'sound')).locked;
+  return project.objects.some(o => o.kind === 'piece' && o.color === key[0] &&
+    (o.initialType === key[1] || project.segments.some(s => s.objectId === o.id && s.promotion === key[1])) &&
+    trackState(project, o.id).locked);
+}
+
+// A locked track can change even if its reference stays the same, e.g. when
+// replacing the contents of a shared asset through an external edit.
+function validateMediaChanges(before: Project, after: Project) {
+  if (same(before.edits.assets, after.edits.assets) && same(before.edits.pieceAssets, after.edits.pieceAssets)) return;
+  const changed = (id?: string) => id && !same(before.edits.assets?.find(a => a.id === id), after.edits.assets?.find(a => a.id === id));
+  const error = '此素材用于已锁定的轨道，请先解锁。';
+  if (trackState(before, 'music').locked && changed(before.edits.music?.assetId)) throw new Error(error);
+  if (trackState(before, 'board').locked && Object.values(before.edits.boardStyle || {}).some(s => changed(s?.texture))) throw new Error(error);
+  if (before.edits.overlays?.some(o => o.locked && changed(o.assetId))) throw new Error('叠加元素已锁定，请先解锁。');
+  for (const key of PIECE_KEYS) for (const field of ['icon', 'move', 'capture'] as const) {
+    const id = before.edits.pieceAssets?.[key]?.[field];
+    if ((id !== after.edits.pieceAssets?.[key]?.[field] || changed(id)) && pieceAssetLocked(before, key, field)) throw new Error(error);
+  }
+}
+
 // Enforce locks at the shared edit boundary, including inspector and keyboard edits.
 export function validateTrackChanges(before: Project, after: Project) {
-  const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+  if (!Object.values(before.edits.trackStates || {}).some(s => s.locked) && !before.edits.overlays?.some(o => o.locked)) return;
+  validateMediaChanges(before, after);
+  const changed = (a: unknown, b: unknown) => !same(a, b);
   const check = (id: string, a: unknown, b: unknown) => {
     if (changed(a, b) && trackState(before, id).locked) throw new Error('此轨道已锁定，请先解锁。');
   };
@@ -132,7 +157,24 @@ export function editedProject(project: Project): Project {
   cache.set(project, result); cache.set(result, result); return result;
 }
 
+// Only this path may reuse verified media. Files and MCP candidates always
+// undergo the full validation below, even when IDs and lengths are unchanged.
+export function applyEdit(source: Project, change: (edits: Edits) => void): Project {
+  const edits = cloneEdits(source.edits);
+  change(edits);
+  const reuse = same(edits.assets, source.edits.assets);
+  if (reuse && source.edits.assets) edits.assets = source.edits.assets;
+  const project = { ...source, edits };
+  checkEdits(project, reuse);
+  validateTrackChanges(source, project);
+  return project;
+}
+
 export function validateEdits(project: Project) {
+  checkEdits(project, false);
+}
+
+function checkEdits(project: Project, reuseMedia: boolean) {
   const fail = () => { throw new Error('工程无效：编辑数据、关键帧或缓动越界'); };
   function check(value: unknown): asserts value { if (!value) fail(); }
   const fields = (o: unknown, keys: string[]) => check(o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every(k => keys.includes(k)));
@@ -141,8 +183,8 @@ export function validateEdits(project: Project) {
   fields(edits, ['objects', 'clips', 'copies', 'segments', 'pending', 'trackStates', 'assets', 'pieceAssets', 'boardStyle', 'camera', 'music', 'beats', 'beatSync', 'beatOffsets', 'beatStarts', 'overlays', 'composition', 'coordinates', 'audio']);
   for (const key of ['objects', 'clips', 'segments'] as const) check(edits[key] && typeof edits[key] === 'object' && !Array.isArray(edits[key]));
   check(Array.isArray(edits.copies) && edits.copies.length <= 10000);
-  const assetIds = new Set(project.assets.map(a => a.id));
-  if (edits.assets !== undefined) {
+  if (!reuseMedia && edits.assets !== undefined) {
+    const assetIds = new Set(project.assets.map(a => a.id));
     check(Array.isArray(edits.assets) && edits.assets.length <= 139);
     for (const asset of edits.assets) { validateEmbeddedAsset(asset); check(!assetIds.has(asset.id)); assetIds.add(asset.id); }
     check(edits.assets.reduce((sum, a) => sum + (a.source.kind === 'embedded' ? a.source.data.length : 0), 0) <= MAX_EMBEDDED_DATA);
@@ -397,11 +439,11 @@ export function createHistory(limit = 100) {
       const command: Command = (Object.keys(after) as (keyof Project)[]).filter(k => k !== 'edits' && before[k] !== after[k]).map(k => [[k], before[k], after[k]]);
       for (const category of ['objects', 'clips', 'segments'] as const) {
         const a = before.edits[category], b = after.edits[category];
-        for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[id]) !== JSON.stringify(b[id])) command.push([['edits', category, id], a[id], b[id]]);
+        for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) if (!same(a[id], b[id])) command.push([['edits', category, id], a[id], b[id]]);
       }
-      if (JSON.stringify(before.edits.copies) !== JSON.stringify(after.edits.copies)) command.push([['edits', 'copies'], before.edits.copies, after.edits.copies]);
+      if (!same(before.edits.copies, after.edits.copies)) command.push([['edits', 'copies'], before.edits.copies, after.edits.copies]);
       for (const category of ['pending', 'trackStates', 'assets', 'pieceAssets', 'boardStyle', 'camera', 'music', 'beats', 'beatSync', 'beatOffsets', 'beatStarts', 'overlays', 'composition', 'coordinates', 'audio'] as const)
-        if (JSON.stringify(before.edits[category]) !== JSON.stringify(after.edits[category])) command.push([['edits', category], before.edits[category], after.edits[category]]);
+        if (!same(before.edits[category], after.edits[category])) command.push([['edits', category], before.edits[category], after.edits[category]]);
       if (!command.length) return;
       past.push(command); if (past.length > limit) past.shift(); future.length = 0;
     },

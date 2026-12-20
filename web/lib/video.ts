@@ -8,28 +8,13 @@ import { glyphSvg, statusGlyph, tacticGlyph } from './glyphs.ts';
 import { CLASS_ORDER, winPct, formatEval } from './review.ts';
 import { timeMap, locateTime, frameTime } from './playback.ts';
 import { editedProject, applyVisuals } from './editing.ts';
-import { projectPlans, projectSounds, projectTimeMap } from './project.ts';
+import { projectGame, projectPlans, projectSounds, projectTimeMap } from './project.ts';
 import { soundBuffers, scheduleSounds } from './audio.ts';
-import { parsePgn } from './game.ts';
 import { COMPOSITION, paintOverlays, OVERLAY_FONT } from './creation.ts';
 import type { Composition } from './types.ts';
-import { boardSquareStyle } from './assets.ts';
-
-export function videoSettings(values: Partial<Record<keyof VideoSettings, unknown>>): VideoSettings {
-  const keys = ['width', 'height', 'fps', 'crf', 'bitrate', 'speed'] as const;
-  const settings = Object.fromEntries(keys.map(key => [key, Number(values[key])])) as Pick<VideoSettings, typeof keys[number]>;
-  const { width, height, fps, crf, bitrate, speed } = settings;
-  if (![width, height].every(n => Number.isInteger(n) && n >= 256 && n <= 3840 && n % 2 === 0) || width * height > 3840 * 2160)
-    throw new Error('宽高须为 256–3840 的偶数，总像素不超过 3840×2160。');
-  if (![24, 25, 30, 50, 60].includes(fps)) throw new Error('请选择支持的帧率。');
-  if (!Number.isInteger(crf) || crf < 0 || crf > 40 || !Number.isInteger(bitrate) || bitrate < 0 || bitrate > 100000 || bitrate > 0 && bitrate < 500)
-    throw new Error('画质须为 0–40；码率须为 0（自动）或 500–100000 kbps。');
-  if (![.5, 1, 1.5, 2].includes(speed)) throw new Error('请选择支持的播放速度。');
-  for (const key of ['showNames', 'showMove', 'showEvaluation'] as const)
-    if (values[key] !== undefined && typeof values[key] !== 'boolean') throw new Error('视频显示选项须为布尔值。');
-  return { ...settings, sound: !!values.sound, showNames: values.showNames !== false,
-    showMove: values.showMove !== false, showEvaluation: values.showEvaluation === true };
-}
+import { boardSquareStyle, cloneEdits } from './assets.ts';
+import { exportDurationError, videoSettings } from './video-settings.ts';
+export { videoSettings } from './video-settings.ts';
 
 export function videoSchedule(moves: Move[], outcome: Outcome | null, settings: VideoSettings, plans: AnimationPlan[] | null = null, audio: SoundCue[] = [], endMs = 0) {
   if (!moves.length) throw new Error('棋谱没有可导出的着法。');
@@ -42,7 +27,6 @@ export function videoSchedule(moves: Move[], outcome: Outcome | null, settings: 
     return { start: ranges[i].start, duration: ranges[i].end - ranges[i].start,
       land: ranges[i].start + timelineTime(plan.events.find(e => e.type === 'land')!.at, settings.speed), move };
   });
-  if (duration > 600000) throw new Error('单次导出最长 10 分钟，请缩短棋谱或提高播放速度。');
   // Include the final settled position without adding a hold between moves.
   return { clips, sounds: audio.map(c => ({ ...c, at: c.at / settings.speed, durationMs: c.durationMs / settings.speed })), frames: Math.ceil(duration * settings.fps / 1000) + 1, duration };
 }
@@ -50,7 +34,6 @@ export function videoSchedule(moves: Move[], outcome: Outcome | null, settings: 
 // Sample video time, so seeking and slow encoding produce the same eased score.
 export function videoEvaluation(schedule: VideoSchedule, time: number, initial: Partial<Move> | null = null, speed = 1) {
   let index = -1;
-  // ponytail: scan the bounded ten-minute game; use binary search if long exports are added.
   for (let i = 0; i < schedule.clips.length && schedule.clips[i].land <= time; i++) index = i;
   const from = index > 0 ? schedule.clips[index - 1].move : initial;
   const to = index >= 0 ? schedule.clips[index].move : initial;
@@ -264,8 +247,9 @@ export function paintVideoFrame(ctx: CanvasRenderingContext2D, board: BoardEleme
 
 // The export dialog and encoder sample the same scene and finished-video layout.
 export async function createVideoRenderer(project: Project, settings: VideoSettings, chesscom: boolean, signal: AbortSignal) {
-  const snapshot = structuredClone(project), effective = editedProject(snapshot);
-  const game = parsePgn(snapshot.pgn), plans = projectPlans(snapshot), moves = plans.map(plan => plan.move), flip = snapshot.output.flip;
+  const { edits, ...base } = project;
+  const snapshot = { ...structuredClone(base), edits: cloneEdits(edits) }, effective = editedProject(snapshot);
+  const game = projectGame(snapshot), plans = projectPlans(snapshot), moves = plans.map(plan => plan.move), flip = snapshot.output.flip;
   settings = videoSettings(settings);
   const schedule = videoSchedule(moves, game.outcome, settings, plans, projectSounds(snapshot), projectTimeMap(snapshot).duration);
   const first = snapshot.analysis?.review.moves[0];
@@ -325,6 +309,8 @@ export async function exportVideo({ project, settings, chesscom, signal, onProgr
   signal.addEventListener('abort', cancel, { once: true });
   try {
     signal.throwIfAborted();
+    const limit = exportDurationError(schedule.duration);
+    if (limit) throw new Error(limit);
     id = await invoke<string | null>('start_video_export', { path, settings: { width, height, fps, crf, bitrate, sound, frames: schedule.frames } });
     if (!id) return null;
     const exportId = id;

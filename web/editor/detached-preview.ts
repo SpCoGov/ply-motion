@@ -1,7 +1,8 @@
 import type { Project } from '../lib/types.ts';
 import { createVideoRenderer } from '../lib/video.ts';
+import { previewFrameTime } from '../lib/playback.ts';
 
-export type PreviewState = { revision: number; sequence: number; timeMs: number; durationMs: number; playing: boolean; selectedObjectId: string | null; project?: Project; chesscom: boolean };
+export type PreviewState = { revision: number; sequence: number; timeMs: number; durationMs: number; playing: boolean; selectedObjectId: string | null; project?: Project; reuseAssets?: boolean; chesscom: boolean };
 export async function startDetachedPreview(session: string) {
   const channel = new BroadcastChannel(`plymotion-preview:${session}`), root = document.getElementById('root')!;
   root.innerHTML = `<main class="detached-preview camera-preview"><h1>独立镜头预览</h1><div class="camera-preview-frame"></div><p role="status">正在连接主窗口…</p><div class="camera-preview-transport"><button id="detachedPlay" disabled>播放</button><button id="detachedPrevious" disabled>上一帧</button><button id="detachedNext" disabled>下一帧</button><label>播放位置<input id="detachedSeek" type="range" min="0" step="1" value="0" disabled></label><output></output><label>选中对象<select id="detachedObject" disabled><option value="">无</option></select></label><button id="detachedReturn">返回主窗口</button></div></main>`;
@@ -10,12 +11,22 @@ export async function startDetachedPreview(session: string) {
   const send = (action: string, value?: unknown) => channel.postMessage({ action, value });
   const draw = () => {
     if (!renderer || !state || !project) return;
-    try { const t = state.timeMs / project.output.speed; renderer.render(Math.floor(t * project.output.fps / 1000) * 1000 / project.output.fps); renderer.canvas.dataset.timeMs = String(state.timeMs); }
+    try {
+      const { speed, fps } = project.output;
+      const sample = previewFrameTime(state.timeMs / speed, fps, renderer.schedule.duration);
+      renderer.render(sample);
+      renderer.canvas.dataset.timeMs = String(sample * speed);
+    }
     catch (error) { status.textContent = String(error); }
   };
   channel.onmessage = async ({ data }) => {
     if (data?.action === 'close') { window.close(); return; }
     if (!data || !Number.isInteger(data.sequence) || data.sequence <= sequence) return;
+    if (data.project && data.reuseAssets) {
+      // A new or reconnected window may have missed the full snapshot.
+      if (!project?.edits.assets || data.revision !== revision + 1) { send('ready'); return; }
+      data.project.edits.assets = project.edits.assets;
+    }
     seen = performance.now(); sequence = data.sequence; state = data;
     play.disabled = seek.disabled = object.disabled = false;
     root.querySelector<HTMLButtonElement>('#detachedPrevious')!.disabled = root.querySelector<HTMLButtonElement>('#detachedNext')!.disabled = false;

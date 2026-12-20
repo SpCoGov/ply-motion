@@ -104,12 +104,17 @@ fn read_request(socket: &mut TcpStream) -> Result<Value, String> {
     socket
         .set_read_timeout(Some(Duration::from_secs(2)))
         .map_err(|e| e.to_string())?;
+    read_message(socket)
+}
+
+fn read_message(reader: impl Read) -> Result<Value, String> {
     let mut line = Vec::new();
-    BufReader::new(socket.take(MAX_BYTES + 1))
+    // The adapter sends one LF after at most 4 MiB of UTF-8 JSON.
+    BufReader::new(reader.take(MAX_BYTES + 1))
         .read_until(b'\n', &mut line)
         .map_err(|e| e.to_string())?;
-    if line.len() as u64 > MAX_BYTES || line.last() != Some(&b'\n') {
-        return Err("MCP 请求过大或不完整".into());
+    if line.last() != Some(&b'\n') {
+        return Err("MCP 请求超过 4 MiB 或不完整，请在编辑器中导入大素材并引用其 ID".into());
     }
     let request: Value = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
     if !request.is_object()
@@ -224,4 +229,27 @@ pub fn complete_mcp_request(
         let _ = item.reply.send(response);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_budget_counts_utf8_bytes_excluding_the_newline() {
+        let request = r#"{"name":"get_project","arguments":{"label":"中文"}}"#;
+        let padding = " ".repeat(MAX_BYTES as usize - request.len());
+        let exact = format!("{request}{padding}\n");
+        assert_eq!(
+            read_message(exact.as_bytes()).unwrap()["name"],
+            "get_project"
+        );
+        let oversized = format!(" {exact}");
+        assert!(
+            read_message(oversized.as_bytes())
+                .unwrap_err()
+                .contains("4 MiB")
+        );
+        assert!(read_message(request.as_bytes()).is_err());
+    }
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { editProject, refreshPreview } from '../app.ts';
 import { PIECE_KEYS, pieceName, configuredAsset, assignPieceAsset, assignBoardStyle, boardSquareStyle, importMedia } from '../lib/assets.ts';
 import { pieceSource, renderBoard } from '../lib/board.ts';
-import { trackState } from '../lib/editing.ts';
+import { pieceAssetLocked, trackState } from '../lib/editing.ts';
 import { soundBuffers, scheduleSound } from '../lib/audio.ts';
 import type { PieceKey, PieceAssetField, SoundKind, Asset, BoardTone } from '../lib/types.ts';
 import { useEditor } from './store';
@@ -82,12 +82,13 @@ export function Assets() {
             </div></section>;
         })}</div></> : selected && <><img className="piece-settings-preview" src={pieceSource(selected[1], selected[0], chesscom, project)} alt={pieceName(selected)} />
         <div className="piece-settings-fields">{(['icon', 'move', 'capture'] as const).map(field => {
+          const locked = pieceAssetLocked(project, selected, field);
           const asset = configuredAsset(project, selected, field), name = asset?.source.kind === 'embedded' ? asset.source.name : field === 'icon' ? chesscom ? 'NEO' : 'CBURNETT' : '默认音效';
-          return <section key={field}><div className="asset-field-heading"><strong>{labels[field]}</strong><span title={name}>{name}</span></div>
-            <div className="asset-field-actions"><Button disabled={pending || fileBusy} aria-label={`选择${pieceName(selected)}${labels[field]}`} onClick={() => choose([selected], field)}><Icon name="file_upload" />选择文件</Button>
+          return <section key={field}><div className="asset-field-heading"><strong>{labels[field]}{locked ? '（轨道已锁定）' : ''}</strong><span title={name}>{name}</span></div>
+            <div className="asset-field-actions"><Button disabled={pending || fileBusy || locked} aria-label={`选择${pieceName(selected)}${labels[field]}`} onClick={() => choose([selected], field)}><Icon name="file_upload" />选择文件</Button>
               {field !== 'icon' && <Button disabled={pending} aria-label={`试听${labels[field]}`} onClick={() => void listen(field)}><Icon name="play_arrow" />试听</Button>}
-              <Button disabled={!asset || pending || fileBusy} aria-label={`恢复${pieceName(selected)}${labels[field]}`} onClick={() => apply([selected], field, null)}><Icon name="restart_alt" />恢复默认</Button>
-              {field !== 'icon' && <Button disabled={pending || fileBusy} aria-label={`${labels[field]}应用到全部棋子`} onClick={() => apply(PIECE_KEYS, field, asset || null)}><Icon name="swap_horiz" />应用到全部棋子</Button>}
+              <Button disabled={!asset || pending || fileBusy || locked} aria-label={`恢复${pieceName(selected)}${labels[field]}`} onClick={() => apply([selected], field, null)}><Icon name="restart_alt" />恢复默认</Button>
+              {field !== 'icon' && <Button disabled={pending || fileBusy || locked} aria-label={`${labels[field]}应用到全部棋子`} onClick={() => apply(PIECE_KEYS, field, asset || null)}><Icon name="swap_horiz" />应用到全部棋子</Button>}
             </div></section>;
         })}</div></>}
       <div className="asset-feedback" role="status">{pending ? '正在导入素材…' : error}</div>

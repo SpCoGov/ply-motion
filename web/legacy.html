@@ -29,6 +29,13 @@
   <dialog id="importDialog" aria-labelledby="importTitle"><form id="importForm"><div class="dialog-heading"><h2 id="importTitle">导入棋谱</h2><button type="button" id="closeImport" aria-label="关闭"><span class="material-icon" data-material-icon="close" aria-hidden="true"></span></button></div><p>粘贴 PGN 或打开本地文件。支持主线、FEN 起始局面和原始 NAG 注释。</p><label for="pgn" class="sr-only">PGN 棋谱</label><textarea id="pgn" spellcheck="false" placeholder='[White "White"]&#10;[Black "Black"]&#10;&#10;1. e4 e5 2. Nf3 Nc6 *'></textarea><p id="importError" role="alert"></p><div class="dialog-actions"><button type="button" id="fileButton">打开 .pgn 文件</button><button type="button" id="sampleButton" class="text-button">使用示例</button><button type="submit" id="importLoad">载入棋谱</button><button type="submit" id="importAnalyze" class="primary">载入并分析</button></div><input id="pgnFile" type="file" accept=".pgn,text/plain" hidden></form></dialog>
   <input id="projectFile" type="file" accept=".plymotion,application/json" hidden>
   <dialog id="unsavedDialog" aria-labelledby="unsavedTitle"><form method="dialog"><h2 id="unsavedTitle">保存工程修改？</h2><p>当前工程有未保存的修改。保存成功后才能继续；不保存将丢弃这些修改。</p><div class="dialog-actions"><button value="cancel" autofocus>取消</button><button value="discard">不保存</button><button value="save" class="primary">保存并继续</button></div></form></dialog>
+  <dialog id="archiveDialog" aria-labelledby="archiveTitle"><form method="dialog">
+    <h2 id="archiveTitle">整理未引用素材</h2>
+    <p id="archiveSummary"></p>
+    <pre id="archiveFiles" tabindex="0"></pre>
+    <p>仅检查了同一目录的 .plymotion 工程。其他位置的工程或旧备份仍可能使用这些素材。移入备份后，如需恢复，请将文件复制回原 .assets 目录。</p>
+    <div class="dialog-actions"><button value="cancel" autofocus>取消</button><button value="archive" class="primary">移入备份目录</button></div>
+  </form></dialog>
   <dialog id="videoDialog" aria-labelledby="videoTitle">
     <form id="videoForm">
       <div class="dialog-heading"><h2 id="videoTitle">导出棋谱视频</h2><button type="button" id="closeVideo" aria-label="关闭视频导出"><span class="material-icon" data-material-icon="close" aria-hidden="true"></span></button></div>
@@ -49,6 +56,7 @@
         <label>宽度（像素）<input id="videoWidth" type="number" min="256" max="3840" step="2" value="1080" required></label>
         <label>高度（像素）<input id="videoHeight" type="number" min="256" max="3840" step="2" value="1080" required></label>
         <label>帧率<select id="videoFps"><option>24</option><option>25</option><option selected>30</option><option>50</option><option>60</option></select></label>
+        <label>导出倍速<select id="videoPlaybackRate"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
         <label>画质（CRF，越低越清晰）<input id="videoCrf" type="number" min="0" max="40" step="1" value="23" required></label>
         <label>码率（kbps，0 为自动）<input id="videoBitrate" type="number" min="0" max="100000" step="100" value="0" required></label>
 

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CameraPose } from '../lib/types.ts';
 import { addBeatAtPlayhead, clearBeats, clearDirectorOverride, editProject, seekTime } from '../app.ts';
-import { CAMERA_DEFAULT, FOLLOW_FOCUS_DEFAULT, alignMovesToBeats, cameraPose, detectBeats, emptyCamera, focusCamera, putCameraKey, resolveCamera } from '../lib/camera-beats.ts';
-import { assignMusic, changeMusicTiming, importMedia } from '../lib/assets.ts';
+import { CAMERA_DEFAULT, FOLLOW_FOCUS_DEFAULT, alignMovesToBeats, cameraPose, emptyCamera, focusCamera, putCameraKey, resolveCamera } from '../lib/camera-beats.ts';
+import { analyzeBeats } from './audio-beats';
+import { same } from '../lib/value.ts';
+import { assignMusic, changeMusicTiming, cloneEdits, importMedia } from '../lib/assets.ts';
 import { soundBuffers } from '../lib/audio.ts';
 import { trackState } from '../lib/editing.ts';
 import { useEditor } from './store';
@@ -14,10 +16,10 @@ export function CameraPanel() {
   const project = useEditor(s => s.project), time = useEditor(s => s.timeMs), selected = useEditor(s => s.selectedObjectId), ply = useEditor(s => s.ply), game = useEditor(s => s.game);
   const [draft, setDraft] = useState<CameraPose | null>(null), [square, setSquare] = useState('e4'), [travel, setTravel] = useState(500), [zoom, setZoom] = useState(1.8);
   const [shakeDuration, setShakeDuration] = useState(350), [strength, setStrength] = useState(.12), [busy, setBusy] = useState(false), [status, setStatus] = useState('');
-  const input = useRef<HTMLInputElement>(null), epoch = useRef(0);
+  const input = useRef<HTMLInputElement>(null), detection = useRef<AbortController | null>(null);
   const { camera, steps } = resolveCamera(project), music = project.edits.music, beats = project.edits.beats || [];
   const follow = project.edits.camera?.follow, following = !!follow?.enabled;
-  const focusStep = steps.filter(s => s.startMs <= time + .0001).at(-1) || steps[0];
+  const focusStep = steps.filter(s => s.startMs <= time + .0001).at(-1) || steps.find(s => s.durationMs > 0);
   const focusSetting = focusStep && (follow?.moves[focusStep.id] || FOLLOW_FOCUS_DEFAULT);
   const locked = trackState(project, 'camera').locked, musicLocked = trackState(project, 'music').locked, beatsLocked = trackState(project, 'beats').locked;
   const asset = project.edits.assets?.find(a => a.id === music?.assetId);
@@ -28,20 +30,31 @@ export function CameraPanel() {
     const sq = Object.entries(ply ? segment?.after || {} : segment?.before || {}).find(([, id]) => id === selected)?.[0];
     if (sq) setSquare(sq);
   }, [selected, ply, project.pgn]);
-  useEffect(() => { ++epoch.current; setBusy(false); setStatus(''); return () => { ++epoch.current; }; }, [game]);
+  useEffect(() => {
+    setBusy(false); setStatus('');
+    return () => { detection.current?.abort(); detection.current = null; };
+  }, [game]);
   const apply = (change: Parameters<typeof editProject>[0], message = '') => { const error = editProject(change); setStatus(error || message); };
   const analyzeMusic = async (file?: File) => {
-    const token = ++epoch.current, sourceGame = game; setBusy(true); setStatus('正在解码音乐并检测鼓点起音…');
+    detection.current?.abort();
+    const job = detection.current = new AbortController();
+    setBusy(true); setStatus('正在解码音乐并检测鼓点起音…');
     try {
       const media = file ? await importMedia(file, 'audio', 600000) : asset;
+      job.signal.throwIfAborted();
       if (!media) throw new Error('请先导入音乐。');
-      const edits = structuredClone(useEditor.getState().project.edits);
+      const edits = cloneEdits(project.edits);
       if (file) assignMusic(edits, media);
-      const temporary = { ...useEditor.getState().project, edits };
-      const buffers = await soundBuffers(new OfflineAudioContext(1, 1, 48000), false, undefined, temporary), buffer = buffers[temporary.edits.music!.assetId];
+      const buffers = await soundBuffers(new OfflineAudioContext(1, 1, 48000), false, job.signal, { ...project, edits });
+      const buffer = buffers[edits.music!.assetId];
       if (!buffer) throw new Error('音乐解码结果不可用，请重新导入。');
-      const points = detectBeats(Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i)), buffer.sampleRate);
-      if (token !== epoch.current || useEditor.getState().game !== sourceGame) return;
+      const points = await analyzeBeats(buffer, job.signal);
+      const current = useEditor.getState();
+      if (job.signal.aborted || current.game !== game) return;
+      const latest = current.project.edits;
+      if (!same(latest.beats, project.edits.beats) || !same(latest.music, music) ||
+          !same(latest.assets?.find(a => a.id === music?.assetId), asset))
+        throw new Error('音乐或节拍已修改，请重新检测。');
       let count = 0;
       const error = editProject(e => {
         if (file) assignMusic(e, media);
@@ -50,8 +63,8 @@ export function CameraPanel() {
         count = e.beats.length;
       });
       setStatus(error || `检测到 ${count} 个节拍候选。可在时间线上拖动修正，再点击自动卡点。`);
-    } catch (error) { if (token === epoch.current) setStatus(error instanceof Error ? error.message : String(error)); }
-    finally { if (token === epoch.current) setBusy(false); }
+    } catch (error) { if (!job.signal.aborted) setStatus(error instanceof Error ? error.message : String(error)); }
+    finally { if (detection.current === job) { detection.current = null; setBusy(false); } }
   };
   const selectedKey = camera?.keys.find(k => Math.abs(k.time - time) < .001);
   return <div className="panel-body camera-panel">
@@ -61,7 +74,7 @@ export function CameraPanel() {
         onChange={event => apply(e => { const cam = e.camera ||= emptyCamera(); (cam.follow ||= { enabled: false, moves: {} }).enabled = event.target.checked; })} />跟随走子自动对焦</label>
       {following && focusStep && focusSetting && <>
         <label>调整哪一步<select aria-label="自动对焦步序" value={focusStep.id} onChange={event => seekTime(steps.find(s => s.id === event.target.value)!.startMs)}>
-          {steps.map((s, i) => <option key={s.id} value={s.id}>第 {s.ply} 步 · {game.moves[i]?.san} → {s.square}</option>)}
+          {steps.map(s => <option key={s.id} value={s.id} disabled={!s.durationMs}>第 {s.ply} 步 · {game.moves[s.ply - 1]?.san} → {s.square}</option>)}
         </select></label>
         <label>本步对焦倍率<NumberField label="本步对焦倍率" value={focusSetting.scale} min={.25} max={8} step={.1} disabled={locked}
           change={value => apply(e => { e.camera!.follow!.moves[focusStep.id] = { ...focusSetting, scale: value }; })} /></label>
@@ -97,7 +110,8 @@ export function CameraPanel() {
     <h3>音乐与自动卡点</h3>
     <p className="muted">优先检测鼓点起音作为节拍候选，可拖动或增删修正。按 B 在播放头添加节拍，播放不中断。自动卡点保留动作时长和曲线，密集节拍允许不同棋子与提示动画重叠；同一棋子及吃子顺序有冲突时跳过该点。</p>
     <div className="property-actions"><Button disabled={busy || musicLocked || beatsLocked} onClick={() => { input.current!.value = ''; input.current!.click(); }}>导入音乐并检测节拍</Button>
-      <Button disabled={busy || !music || beatsLocked} onClick={() => void analyzeMusic()}>重新检测节拍</Button></div>
+      <Button disabled={busy || !music || beatsLocked} onClick={() => void analyzeMusic()}>重新检测节拍</Button>
+      {busy && <Button onClick={() => { detection.current?.abort(); setStatus('节拍检测已取消。'); }}>取消检测</Button>}</div>
     <input ref={input} type="file" accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,.webm" hidden aria-label="导入卡点音乐" onChange={e => { if (e.target.files?.[0]) void analyzeMusic(e.target.files[0]); }} />
     {music && <fieldset disabled={musicLocked || busy} className="camera-fields"><p>{asset?.source.kind === 'embedded' ? asset.source.name : '音乐'}</p>
       <label>音乐起点 / ms<NumberField label="音乐起点" value={music.startMs} min={0} max={120000000 - music.durationMs} step={10} change={value => apply(e => changeMusicTiming(e, { startMs: value }))} /></label>
