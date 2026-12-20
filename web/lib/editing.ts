@@ -1,5 +1,6 @@
 import type { Project, Edits, Clip, Effect, Easing, Keyframe, BoardElement } from './types.ts';
 import { validateCreation } from './creation.ts';
+import { same } from './value.ts';
 import { EFFECTS } from './types.ts';
 import { PIECE_KEYS, configuredAsset, audioPieceKey, validateEmbeddedAsset, MAX_EMBEDDED_DATA } from './assets.ts';
 import { cameraPose, resolveCamera, validateCameraBeats } from './camera-beats.ts';
@@ -35,7 +36,7 @@ export function trackState(project: Project, id: string) {
 
 // Enforce locks at the shared edit boundary, including inspector and keyboard edits.
 export function validateTrackChanges(before: Project, after: Project) {
-  const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+  const changed = (a: unknown, b: unknown) => !same(a, b);
   const check = (id: string, a: unknown, b: unknown) => {
     if (changed(a, b) && trackState(before, id).locked) throw new Error('此轨道已锁定，请先解锁。');
   };
@@ -397,11 +398,11 @@ export function createHistory(limit = 100) {
       const command: Command = (Object.keys(after) as (keyof Project)[]).filter(k => k !== 'edits' && before[k] !== after[k]).map(k => [[k], before[k], after[k]]);
       for (const category of ['objects', 'clips', 'segments'] as const) {
         const a = before.edits[category], b = after.edits[category];
-        for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[id]) !== JSON.stringify(b[id])) command.push([['edits', category, id], a[id], b[id]]);
+        for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) if (!same(a[id], b[id])) command.push([['edits', category, id], a[id], b[id]]);
       }
-      if (JSON.stringify(before.edits.copies) !== JSON.stringify(after.edits.copies)) command.push([['edits', 'copies'], before.edits.copies, after.edits.copies]);
+      if (!same(before.edits.copies, after.edits.copies)) command.push([['edits', 'copies'], before.edits.copies, after.edits.copies]);
       for (const category of ['pending', 'trackStates', 'assets', 'pieceAssets', 'boardStyle', 'camera', 'music', 'beats', 'beatSync', 'beatOffsets', 'beatStarts', 'overlays', 'composition', 'coordinates', 'audio'] as const)
-        if (JSON.stringify(before.edits[category]) !== JSON.stringify(after.edits[category])) command.push([['edits', category], before.edits[category], after.edits[category]]);
+        if (!same(before.edits[category], after.edits[category])) command.push([['edits', category], before.edits[category], after.edits[category]]);
       if (!command.length) return;
       past.push(command); if (past.length > limit) past.shift(); future.length = 0;
     },

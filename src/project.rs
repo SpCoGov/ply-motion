@@ -23,10 +23,20 @@ fn validate_content(content: &str) -> Result<(), String> {
     }
     let data: serde_json::Value =
         serde_json::from_str(content).map_err(|e| format!("工程 JSON 无效：{e}"))?;
-    if ![1, 2, 3, 4].iter().any(|v| data["schemaVersion"] == *v)
-        || data["director"]["id"] != "classic"
-        || data["director"]["version"] != if data["schemaVersion"] == 1 { 1 } else { 2 }
-    {
+    // Let the editor migrate the retired v2 presets after hydrating their media.
+    let director = &data["director"];
+    let supported = match data["schemaVersion"].as_u64() {
+        Some(1) => director["version"] == 1 && director["id"] == "classic",
+        Some(2..=4) => {
+            director["version"] == 2
+                && matches!(
+                    director["id"].as_str(),
+                    Some("classic" | "focus" | "lively")
+                )
+        }
+        _ => false,
+    };
+    if !supported {
         return Err("不支持此工程或导演预设版本，请使用兼容版本的 PlyMotion".into());
     }
     Ok(())
@@ -230,6 +240,27 @@ pub fn close_project_window(window: tauri::WebviewWindow) -> Result<(), String> 
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn accepts_only_migratable_project_and_director_versions() {
+        for schema in 0..=5 {
+            for version in 1..=3 {
+                for id in ["classic", "focus", "lively", "unknown"] {
+                    let project = json!({
+                        "schemaVersion": schema,
+                        "director": { "id": id, "version": version }
+                    });
+                    let expected = (schema == 1 && version == 1 && id == "classic")
+                        || ((2..=4).contains(&schema) && version == 2 && id != "unknown");
+                    assert_eq!(
+                        validate_content(&project.to_string()).is_ok(),
+                        expected,
+                        "{project}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn opening_a_project_restores_its_sibling_assets() {

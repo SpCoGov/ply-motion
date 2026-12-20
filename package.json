@@ -14,7 +14,7 @@
     "mcp": "node scripts/mcp.mjs",
     "frontend:dev": "vite",
     "frontend:build": "vite build",
-    "test:project": "vite build && node --test scripts/project-open.test.mjs",
+    "test:project": "vite build && node --test \"scripts/*.test.mjs\"",
     "typecheck": "tsc"
   },
   "devDependencies": {

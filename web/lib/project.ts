@@ -10,6 +10,7 @@ import { timeMap } from './playback.ts';
 import { engineSettings } from './engine.ts';
 import { configuredAsset, audioPieceKey, validateEmbeddedAsset } from './assets.ts';
 import { resolveCamera } from './camera-beats.ts';
+import { same } from './value.ts';
 
 export const PROJECT_VERSION = 4;
 export const MAX_PROJECT_BYTES = 64 * 1024 * 1024;
@@ -25,12 +26,6 @@ const fail = (message: string): never => { throw new Error(`工程无效：${mes
 function check(condition: unknown, message: string): asserts condition { if (!condition) fail(message); }
 const square = (value: unknown) => typeof value === 'string' && /^[a-h][1-8]$/.test(value);
 const number = (value: unknown, min = 0, max = 60000): value is number => typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
-const same = (a: unknown, b: unknown): boolean => {
-  if (a === b) return true;
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
-};
 function fields(value: unknown, required: string[], optional: string[] = []): asserts value is Record<string, unknown> {
   check(value && typeof value === 'object' && !Array.isArray(value), '需要对象');
   check(required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => [...required, ...optional].includes(key)), '字段缺失或包含不支持的字段');
@@ -374,7 +369,7 @@ export function parseProject(text: string): Project {
     if (trackStates) restored.edits = { ...restored.edits, trackStates };
     const lockedSounds = new Map(project.clips.filter(c => c.effect === 'sound' && trackState(project, effectTrack(c.objectId, c.effect)).locked).map(c => [c.id, c]));
     restored.clips = restored.clips.map(c => lockedSounds.get(c.id) || c);
-    return restored;
+    project = restored;
   }
   if (version < 4 && !project.clips.some(c => c.effect === 'sound')) {
     // Freeze legacy sound positions from their edited landing times once, on migration.

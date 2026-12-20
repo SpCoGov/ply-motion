@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parsePgn } from '../web/lib/game.ts';
+import { createProject, parseProject } from '../web/lib/project.ts';
+import { COMPOSITION } from '../web/lib/creation.ts';
+import { pcmWave } from '../web/lib/video.ts';
+import { editor, menu, load, download } from './editor-fixture.mjs';
+
+const project = () => createProject(parsePgn('1. e4 e5 *'));
+const wave = (durationMs = 1000, sample = 0) => ({
+  id: 'custom:tune', kind: 'audio',
+  source: { kind: 'embedded', name: 'song.wav', durationMs,
+    data: 'data:audio/wav;base64,' + Buffer.from(pcmWave(new Float32Array(48000).fill(sample))).toString('base64') },
+});
+const music = { assetId: 'custom:tune', startMs: 0, durationMs: 1000, offsetMs: 0, volume: .6 };
+
+// Run the production MCP event handler, substituting only the desktop transport.
+function desktop() {
+  let serial = 0;
+  const requests = new Map();
+  window.callMcp = (name, args = {}) => new Promise((resolve, reject) => {
+    const id = ++serial;
+    const timeout = setTimeout(() => reject(Error('No MCP response')), 5000);
+    requests.set(id, { request: { name, arguments: args }, complete: value => { clearTimeout(timeout); resolve(value); } });
+    window.dispatchEvent(new CustomEvent('plymotion-mcp', { detail: id }));
+  });
+  window.__TAURI__ = { core: { async invoke(command, args) {
+    switch (command) {
+      case 'project_ready': case 'set_mcp_enabled': return;
+      case 'take_mcp_request': return { request: requests.get(args.id).request, deadline: Date.now() + 5000 };
+      case 'complete_mcp_request': requests.get(args.id).complete(args.response); requests.delete(args.id); return;
+      case 'save_project': window.saved = args.content; return 'C:/test/saved.plymotion';
+      case 'open_project': return { path: 'C:/test/reopened.plymotion', content: window.saved };
+      default: throw Error(command);
+    }
+  } } };
+}
+
+const mcp = (page, name, args) => page.evaluate(([name, args]) => window.callMcp(name, args), [name, args]);
+async function mcpEditor(t) {
+  const page = await editor(t, desktop);
+  await page.getByRole('button', { name: 'MCP：关' }).click();
+  await page.getByRole('button', { name: 'MCP：开' }).waitFor();
+  return page;
+}
+
+test('media must decode and match metadata before MCP can commit or advance revision', async t => {
+  const page = await mcpEditor(t);
+  const before = (await mcp(page, 'get_project')).result;
+  const update = edits => mcp(page, 'update_animation', { revision: before.revision, edits });
+  assert.match((await update({ assets: [wave(2000)], music })).error, /音频时长无效/);
+  const image = { id: 'custom:invalid', kind: 'image', source: {
+    kind: 'embedded', name: 'bad.png', data: 'data:image/png;base64,iVBORw0KGgo=' } };
+  assert.match((await update({ assets: [image] })).error, /无法读取图片/);
+  assert.deepEqual((await mcp(page, 'get_project')).result, before);
+  const accepted = await update({ assets: [wave()], music });
+  assert.equal(accepted.result.revision, before.revision + 1);
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => document.title.startsWith('saved.plymotion'));
+  await page.keyboard.press('Control+o');
+  await page.waitForFunction(() => document.title.startsWith('reopened.plymotion'));
+  const saved = (await mcp(page, 'get_project', { includeAssetData: true })).result;
+  assert.deepEqual(saved.project.edits.assets, [wave()]);
+  assert.deepEqual(saved.project.edits.music, music);
+  assert.equal(saved.dirty, false);
+});
+
+test('an edit made while decoding an MCP asset cannot be lost', async t => {
+  const page = await mcpEditor(t);
+  const { revision } = (await mcp(page, 'get_project')).result;
+  await page.evaluate(() => {
+    const decode = OfflineAudioContext.prototype.decodeAudioData;
+    OfflineAudioContext.prototype.decodeAudioData = async function (...args) {
+      await new Promise(resolve => { window.resumeDecode = resolve; });
+      return decode.apply(this, args);
+    };
+  });
+  const pending = mcp(page, 'update_animation', { revision, edits: { music, assets: [wave()] } });
+  await page.waitForFunction(() => window.resumeDecode !== undefined);
+  await page.locator('#flip').click();
+  await page.evaluate(() => window.resumeDecode());
+  assert.match((await pending).error, /工程已改变/);
+  const after = (await mcp(page, 'get_project')).result;
+  assert.equal(after.project.output.flip, true);
+  assert.equal(after.project.edits.assets, undefined);
+});
+
+test('reset and undo restore a clean save point regardless of object key order', async t => {
+  const page = await editor(t);
+  const original = project();
+  original.edits.composition = { ...COMPOSITION, x: 1 };
+  original.edits.beats = [500];
+  await load(page, original);
+  await menu(page, '面板', '构图与叠加');
+  await page.getByRole('button', { name: '重置构图' }).click();
+  const dirty = value => page.waitForFunction(value => document.title.startsWith('●') === value, value);
+  await dirty(true);
+  await page.keyboard.press('Control+z');
+  await dirty(false);
+  await page.keyboard.press('Control+y');
+  await dirty(true);
+  await page.keyboard.press('Control+z');
+  await dirty(false);
+  assert.deepEqual(parseProject(JSON.stringify(await download(page))), original);
+});

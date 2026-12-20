@@ -12,10 +12,12 @@ import { exportVideo, videoSettings, videoSchedule } from './lib/video.ts';
 import { createVideoPreview } from './editor/video-preview.ts';
 import { updateCameraFrame } from './editor/camera-frame.ts';
 import { createProject, parseProject, serializeProject, projectPlans, projectSounds, projectTimeMap, regenerateProject, MAX_PROJECT_BYTES } from './lib/project.ts';
-import { soundWaveforms, soundBuffers, scheduleSounds } from './lib/audio.ts';
+import { soundWaveforms, scheduleSounds } from './lib/audio.ts';
+import { checkProjectMedia } from './lib/assets.ts';
 import { editedProject, emptyEdits, validateEdits, validateTrackChanges, applyVisuals, createHistory, removable, copyable, properties, sampleTrack, trackState, effectTrack } from './lib/editing.ts';
 import { objectProperties, type PropertySource } from './lib/object-properties.ts';
 import { validateMcpArguments } from './lib/mcp.ts';
+import { same } from './lib/value.ts';
 
 type AppElements = {
   openImport: HTMLButtonElement;
@@ -105,7 +107,8 @@ let evalFrame = 0, displayedCp: number | null = null, evalTarget: string | null 
 let soundEpoch = 0, pendingPlay = false;
 let playbackNow = () => performance.now();
 const history = createHistory();
-let editBase: Project | null = null, editDirty = false, savedProject: Project | null = null;
+let editBase: Project | null = null, savedProject: Project | null = null;
+const hasChanges = () => !same(state.project, savedProject);
 const sounding = new Set<AudioScheduledSourceNode>();
 let buffers: Awaited<ReturnType<typeof soundWaveforms>> = {};
 const rows = (): (Move & Partial<AnalyzedMove>)[] => state.review?.moves || state.game.moves;
@@ -127,14 +130,15 @@ export const editorSnapshot = () => ({ moves: state.game ? rows() : [], move: st
   dirty: state.dirty, projectName: state.projectName, fileBusy: state.fileBusy });
 export function subscribeEditor(listener: (snapshot: ReturnType<typeof editorSnapshot>) => void) { editorListeners.add(listener); return () => editorListeners.delete(listener); }
 function notifyEditor() { currentMcpRevision(); for (const listener of editorListeners) listener(editorSnapshot()); }
-function updateProject(project: Project) { history.push(state.project, project); state.project = project; state.dirty = true; notifyEditor(); }
-export function beginEdit() { if (!editBase) { stopPlaying(); editBase = state.project; editDirty = state.dirty; notifyEditor(); } }
+function updateProject(project: Project) { history.push(state.project, project); state.project = project; state.dirty = hasChanges(); notifyEditor(); }
+export function beginEdit() { if (!editBase) { stopPlaying(); editBase = state.project; notifyEditor(); } }
 export function finishEdit(cancel = false) {
   if (!editBase) return;
   const before = editBase; editBase = null;
-  if (cancel) { state.project = before; state.dirty = editDirty; rebuildPreview(); }
-  else if (JSON.stringify(before.edits) !== JSON.stringify(state.project.edits)) { history.push(before, state.project); state.dirty = true; }
-  else { state.project = before; state.dirty = editDirty; }
+  if (cancel || same(before.edits, state.project.edits)) state.project = before;
+  else history.push(before, state.project);
+  state.dirty = hasChanges();
+  if (cancel) rebuildPreview();
   notifyEditor();
 }
 function rebuildPreview() {
@@ -199,7 +203,7 @@ export function undoEdit(redo = false) {
   if (editBase) { finishEdit(true); return; }
   const project = redo ? history.redo(state.project) : history.undo(state.project);
   if (project === state.project) return;
-  state.project = project; state.dirty = !savedProject || (Object.keys(project) as (keyof Project)[]).some(k => k === 'edits' ? JSON.stringify(project.edits) !== JSON.stringify(savedProject!.edits) : project[k] !== savedProject![k]);
+  state.project = project; state.dirty = hasChanges();
   state.review = project.analysis?.review || null; state.flip = project.output.flip;
   syncOutput(); renderMoves();
   if (state.review) renderReviewStatus();
@@ -582,12 +586,15 @@ function renderReviewStatus() {
   $('opening').title = $('opening').textContent;
   $('nagSource').textContent = result.scoreModel === EXPECTED_SCORE_MODEL ? '引擎标记' : '旧分析 · 请重新分析';
 }
-export function executeMcpTool(name: string, value: unknown) {
+export async function executeMcpTool(name: string, value: unknown, isActive = () => true) {
   const args = validateMcpArguments(name, value);
-  if (name !== 'get_project') {
+  const checkRequest = () => {
+    if (!isActive()) throw new Error('MCP 已关闭或请求已过期');
+    if (name === 'get_project') return;
     if (state.fileBusy || editBase || state.job) throw new Error('编辑器忙碌，请在当前操作完成后重试');
     if ('revision' in args && args.revision !== currentMcpRevision()) throw new Error('工程已改变，请重新读取 get_project 后再修改');
-  }
+  };
+  checkRequest();
   if (name === 'set_pgn') {
     const game = parsePgn(args.pgn as string), project = createProject(game, { chesscom: state.chesscom });
     if (state.dirty && args.replaceUnsaved !== true) throw new Error('当前工程有未保存修改；需要 replaceUnsaved=true 才能替换');
@@ -595,6 +602,8 @@ export function executeMcpTool(name: string, value: unknown) {
   } else if (name === 'update_animation') {
     const candidate = parseProject(JSON.stringify({ ...state.project, edits: { ...state.project.edits, ...(args.edits as Partial<Edits>) } }));
     validateTrackChanges(state.project, candidate);
+    await checkProjectMedia(candidate, state.project);
+    checkRequest();
     const error = editProject(edits => Object.assign(edits, candidate.edits));
     if (error) throw new Error(error);
   } else if (name === 'seek_timeline') {
@@ -671,6 +680,7 @@ export async function saveCurrentProject(saveAs = false) {
   const project = state.project, previousBusy = state.fileBusy;
   savingProject = true; state.fileBusy = true; notifyEditor();
   try {
+    await checkProjectMedia(project, savedProject);
     const content = serializeProject(project);
     if (window.__TAURI__) {
       const path = await window.__TAURI__.core.invoke<string | null>('save_project', { content, path: saveAs ? null : state.projectPath });
@@ -680,7 +690,7 @@ export async function saveCurrentProject(saveAs = false) {
       const name = state.projectName.endsWith('.plymotion') ? state.projectName : `${state.projectName}.plymotion`;
       downloadFile(content, name, 'application/json'); state.projectName = name;
     }
-    savedProject = project; state.dirty = state.project !== project;
+    savedProject = project; state.dirty = hasChanges();
     message(state.dirty ? '已保存快照；保存期间产生的新修改仍未保存。' : window.__TAURI__ ? '工程已保存。' : '工程副本已下载。');
     return !state.dirty;
   } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught)); message(`保存工程失败：${error.message || error}`); return false; }
@@ -704,13 +714,7 @@ async function confirmProjectReplacement(openingPath: string | null = null) {
   return !openingPath || !state.projectPath || !sameProjectPath(openingPath, state.projectPath);
 }
 async function checkProjectAssets(project: Project) {
-  await Promise.all((project.edits.assets || []).filter(a => a.kind === 'image').map(async asset => {
-    if (asset.source.kind !== 'embedded') throw new Error('图片素材来源无效。');
-    const image = new Image(); image.src = asset.source.data;
-    await image.decode().catch(() => { throw new Error(`无法读取图片素材：${asset.source.kind === 'embedded' ? asset.source.name : asset.id}`); });
-    if (image.naturalWidth > 1024 || image.naturalHeight > 1024) throw new Error('工程的图片素材尺寸超过 1024 像素。');
-  }));
-  await soundBuffers(new OfflineAudioContext(1, 1, 48000), false, undefined, project);
+  await checkProjectMedia(project);
   const source = project.assets.find(a => a.id === 'pieces')!.source;
   if (source.kind !== 'builtin' || source.id !== 'chesscom-neo') return;
   const paths = ['manifest.json', ...['w', 'b'].flatMap(color => ['k', 'q', 'r', 'b', 'n', 'p'].map(piece => `pieces/${color}${piece}.png`)), 'sounds/move.mp3', 'sounds/capture.mp3'];

@@ -1,4 +1,5 @@
 import type { Asset, Edits, PieceKey, PieceAssetField, Project, Clip, BoardTone, Music } from './types.ts';
+import { soundBuffers } from './audio.ts';
 
 export const PIECE_KEYS: PieceKey[] = ['wk', 'wq', 'wr', 'wb', 'wn', 'wp', 'bk', 'bq', 'br', 'bb', 'bn', 'bp'];
 export const pieceName = (key: PieceKey) => (key[0] === 'w' ? '白' : '黑') + ({ k: '王', q: '后', r: '车', b: '象', n: '马', p: '兵' } as Record<string, string>)[key[1]];
@@ -35,6 +36,24 @@ export function validateEmbeddedAsset(asset: Asset) {
   if (!match || match[2].length % 4 !== 0 ||
     (asset.kind === 'image' ? match[1] !== 'image/png' || !match[2].startsWith('iVBORw0KGgo')
       : !match[1].startsWith('audio/') || !Number.isFinite(source.durationMs) || source.durationMs! < 1 || source.durationMs! > 600000)) fail();
+}
+
+// Decoding is asynchronous. Check incoming files, external edits and saves against
+// the same rules, reusing previously verified data when the media role is unchanged.
+export async function checkProjectMedia(project: Project, previous?: Project | null) {
+  const changed = (project.edits.assets || []).filter(asset => {
+    const prior = previous?.edits.assets?.find(a => a.id === asset.id);
+    return !prior || prior.kind !== asset.kind || prior.source.kind !== 'embedded' || asset.source.kind !== 'embedded'
+      || prior.source.data !== asset.source.data || prior.source.durationMs !== asset.source.durationMs
+      || (previous?.edits.music?.assetId === asset.id) !== (project.edits.music?.assetId === asset.id);
+  });
+  await Promise.all(changed.filter(a => a.kind === 'image').map(async asset => {
+    if (asset.source.kind !== 'embedded') throw new Error('图片素材来源无效。');
+    const image = new Image(); image.src = asset.source.data;
+    await image.decode().catch(() => { throw new Error(`无法读取图片素材：${asset.source.kind === 'embedded' ? asset.source.name : asset.id}`); });
+    if (image.naturalWidth > 1024 || image.naturalHeight > 1024) throw new Error('工程的图片素材尺寸超过 1024 像素。');
+  }));
+  if (changed.some(a => a.kind === 'audio')) await soundBuffers(new OfflineAudioContext(1, 1, 48000), false, undefined, project);
 }
 
 function storeAsset(edits: Edits, asset: Asset, kind: 'image' | 'audio') {

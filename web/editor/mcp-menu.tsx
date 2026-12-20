@@ -17,8 +17,8 @@ export function McpMenu({ notify }: { notify: (message: string) => void }) {
         if (!item) return;
         let response;
         try {
-          if (!active.current || Date.now() >= item.deadline) throw new Error('MCP 已关闭或请求已过期');
-          response = { result: executeMcpTool(item.request.name, item.request.arguments) };
+          const isActive = () => active.current && Date.now() < item.deadline;
+          response = { result: await executeMcpTool(item.request.name, item.request.arguments, isActive) };
           status.current(`MCP：${item.request.name} 已完成`);
         } catch (error) {
           response = { error: error instanceof Error ? error.message : String(error) };
