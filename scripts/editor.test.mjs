@@ -69,9 +69,7 @@ test('media must decode and match metadata before MCP can commit or advance revi
   assert.equal(saved.dirty, false);
 });
 
-test('an edit made while decoding an MCP asset cannot be lost', async t => {
-  const page = await mcpEditor(t);
-  const { revision } = (await mcp(page, 'get_project')).result;
+async function holdDecode(page, revision) {
   await page.evaluate(() => {
     const decode = OfflineAudioContext.prototype.decodeAudioData;
     OfflineAudioContext.prototype.decodeAudioData = async function (...args) {
@@ -81,12 +79,52 @@ test('an edit made while decoding an MCP asset cannot be lost', async t => {
   });
   const pending = mcp(page, 'update_animation', { revision, edits: { music, assets: [wave()] } });
   await page.waitForFunction(() => window.resumeDecode !== undefined);
+  return { pending };
+}
+
+test('an edit made while decoding an MCP asset cannot be lost', async t => {
+  const page = await mcpEditor(t);
+  const { revision } = (await mcp(page, 'get_project')).result;
+  const { pending } = await holdDecode(page, revision);
   await page.locator('#flip').click();
   await page.evaluate(() => window.resumeDecode());
   assert.match((await pending).error, /工程已改变/);
   const after = (await mcp(page, 'get_project')).result;
   assert.equal(after.project.output.flip, true);
   assert.equal(after.project.edits.assets, undefined);
+});
+
+test('reenabling MCP cannot revive a previous session’s pending media edit', async t => {
+  const page = await mcpEditor(t);
+  const before = (await mcp(page, 'get_project')).result;
+  const { pending } = await holdDecode(page, before.revision);
+  await page.getByRole('button', { name: 'MCP：开' }).click();
+  await page.getByRole('button', { name: 'MCP：关' }).click();
+  await page.getByRole('button', { name: 'MCP：开' }).waitFor();
+  await page.evaluate(() => window.resumeDecode());
+  assert.match((await pending).error, /已关闭或请求已过期/);
+  assert.deepEqual((await mcp(page, 'get_project')).result, before);
+});
+
+test('an edit during a pending save stays dirty until undo returns to the saved snapshot', async t => {
+  const page = await editor(t, desktop);
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async (command, args) => {
+      if (command === 'save_project') await new Promise(resolve => { window.finishSave = resolve; });
+      return invoke(command, args);
+    };
+  });
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => !!window.finishSave);
+  await page.locator('#flip').click();
+  await page.evaluate(() => window.finishSave());
+  await page.waitForFunction(() => document.title.startsWith('● saved.plymotion'));
+  assert.equal(await page.evaluate(() => JSON.parse(window.saved).output.flip), false);
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => document.title.startsWith('saved.plymotion'));
+  await page.keyboard.press('Control+y');
+  await page.waitForFunction(() => document.title.startsWith('● saved.plymotion'));
 });
 
 test('reset and undo restore a clean save point regardless of object key order', async t => {
