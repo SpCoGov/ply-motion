@@ -217,3 +217,26 @@ test('desktop media cleanup previews the saved project and requires explicit con
   assert.match(await page.locator('#message').innerText(), /请先保存/);
   assert.equal(await page.evaluate(() => window.scans.length), 3);
 });
+
+test('MCP can adjust a 45-second WAV by ID without resending its data', async t => {
+  const page = await mcpEditor(t);
+  await menu(page, '面板', '镜头与卡点');
+  const wav = Buffer.from(pcmWave(new Float32Array(48000 * 45)));
+  await page.getByLabel('导入卡点音乐').setInputFiles({ name: 'long.wav', mimeType: 'audio/wav', buffer: wav });
+  await page.getByText(/检测到 .* 个节拍候选/).waitFor();
+  const snapshot = (await mcp(page, 'get_project')).result;
+  const { assets, music } = snapshot.project.edits;
+  assert.equal(assets[0].source.data, undefined);
+  assert.equal(music.assetId, assets[0].id);
+  assert.equal(music.durationMs, 45000);
+  const result = await mcp(page, 'update_animation', {
+    revision: snapshot.revision, edits: { music: { ...music, volume: .4 } },
+  });
+  assert.equal(result.result?.revision, snapshot.revision + 1, result.error);
+  await page.keyboard.press('Control+s');
+  await page.waitForFunction(() => document.title.startsWith('saved.plymotion'));
+  assert.ok(await page.evaluate(base64 => {
+    const edits = JSON.parse(window.saved).edits;
+    return edits.music.volume === .4 && edits.assets[0].source.data.endsWith(base64);
+  }, wav.toString('base64')));
+});
