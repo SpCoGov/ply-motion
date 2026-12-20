@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { beginEdit, editProject, finishEdit, seekTime, selectTimelineItems, setFollow } from '../app.ts';
+import { beginEdit, editProject, scheduleDrag, finishEdit, seekTime, selectTimelineItems, setFollow } from '../app.ts';
 import { changeMusicTiming } from '../lib/assets.ts';
 import type { SoundBuffers } from '../lib/audio.ts';
 import { trackState } from '../lib/editing.ts';
@@ -60,7 +60,8 @@ export function MusicTrack({ start, scale, left, right, waveforms }: { start: nu
         if (e.clientX > rect.right - 16) d.lane.scrollLeft += 20;
         else if (e.clientX < rect.left + 166) d.lane.scrollLeft -= 20;
         const target = anchor(d.music, d.mode) + (e.clientX - d.x + d.lane.scrollLeft - d.scroll) / d.scale;
-        if (change(d.music, d.mode, e.altKey ? Math.round(target * 1000) / 1000 : snapTime(target, project.output.fps), true)) end(true);
+        const value = e.altKey ? Math.round(target * 1000) / 1000 : snapTime(target, project.output.fps);
+        scheduleDrag(() => { if (change(d.music, d.mode, value, true)) end(true); });
       }}
       onPointerUp={() => end()} onPointerCancel={() => end(true)} onLostPointerCapture={() => end(true)}
       onKeyDown={e => {

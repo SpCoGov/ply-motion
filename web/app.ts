@@ -139,7 +139,23 @@ function notifyEditor() {
 }
 function updateProject(project: Project) { history.push(state.project, project); state.project = project; state.dirty = hasChanges(); notifyEditor(); }
 export function beginEdit() { if (!editBase) { stopPlaying(); editBase = state.project; notifyEditor(); } }
+// Each drag computes an absolute change relative to editBase. Only the last
+// pointer position in a frame is needed. Save and pointer-up must flush it.
+let pendingDrag: { frame: number; apply: () => void } | undefined;
+export function scheduleDrag(apply: () => void) {
+  if (!editBase) return;
+  if (pendingDrag) pendingDrag.apply = apply;
+  else pendingDrag = { apply, frame: requestAnimationFrame(() => flushDrag()) };
+}
+function flushDrag(cancel = false) {
+  const update = pendingDrag;
+  if (!update) return;
+  pendingDrag = undefined;
+  cancelAnimationFrame(update.frame);
+  if (!cancel && editBase) update.apply();
+}
 export function finishEdit(cancel = false) {
+  flushDrag(cancel);
   if (!editBase) return;
   const before = editBase; editBase = null;
   if (cancel || same(before.edits, state.project.edits)) state.project = before;
@@ -565,6 +581,7 @@ function syncOutput() {
   $('videoShowEvaluation').checked = project.output.showEvaluation;
 }
 function loadGame(game: Game, project = createProject(game, { chesscom: state.chesscom }), path: string | null = null, name = '未命名工程', dirty = true) {
+  flushDrag(true);
   cancelAnimationFrame(evalFrame); evalFrame = 0; displayedCp = null; evalTarget = null;
   cancelAnalysis(); stopPlaying(); cancelMotion(); state.job = null; setEngineAnalyzing(false);
   state.game = game; state.review = project.analysis?.review || null; state.ply = 0;

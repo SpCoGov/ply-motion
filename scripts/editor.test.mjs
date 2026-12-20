@@ -240,3 +240,94 @@ test('MCP can adjust a 45-second WAV by ID without resending its data', async t 
     return edits.music.volume === .4 && edits.assets[0].source.data.endsWith(base64);
   }, wav.toString('base64')));
 });
+
+test('timeline drag commits the final position once, supports Escape and flushes before saving', async t => {
+  const page = await mcpEditor(t);
+  const p = project();
+  p.edits.assets = [wave()];
+  p.edits.music = music;
+  p.edits.beats = [500];
+  p.edits.camera = { keys: [{ x: 0, y: 0, scale: 1, rotation: 0, time: 45000, easing: 'linear' }], shakes: [] };
+  await page.evaluate(value => { window.saved = value; }, JSON.stringify(p));
+  await page.keyboard.press('Control+o');
+  await page.waitForFunction(() => document.title.startsWith('reopened.plymotion'));
+  await menu(page, '面板', '时间线');
+  const read = async () => (await mcp(page, 'get_project')).result;
+  async function start(locator) {
+    await locator.scrollIntoViewIfNeeded();
+    const rect = await locator.boundingBox();
+    const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    return { x, y };
+  }
+
+  const marker = page.locator('.timeline-scroll .beat-marker').first();
+  const beat = await start(marker);
+  await page.mouse.move(beat.x + 60, beat.y, { steps: 6 });
+  await page.mouse.up();
+  assert.deepEqual((await read()).project.edits.beats, [1000]);
+  await page.keyboard.press('Control+z');
+  const undone = await read();
+  assert.equal(undone.canUndo, false);
+  assert.equal(undone.dirty, false);
+  assert.deepEqual(undone.project.edits.beats, [500]);
+
+  const track = page.getByRole('button', { name: '音乐片段', exact: true });
+  const song = await start(track);
+  await page.mouse.move(song.x + 60, song.y, { steps: 4 });
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.deepEqual((await read()).project.edits.music, music);
+  const group = page.locator('button.track-label').filter({ hasText: '白方棋子' }).first();
+  if (await group.getAttribute('aria-expanded') === 'false') await group.click();
+  const move = page.locator('button.event-move[data-clip-id^="move:1:"]').first();
+  const id = await move.getAttribute('data-clip-id');
+  const clip = await start(move);
+  const revision = (await read()).revision;
+  // Dispatch a burst and Ctrl+S in one JS task, before the next animation frame.
+  await move.evaluate((button, { x, y }) => {
+    for (const dx of [12, 36, 60]) button.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, buttons: 1, pointerId: 1, altKey: true, clientX: x + dx, clientY: y,
+    }));
+    button.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, key: 's' }));
+  }, clip);
+  await page.mouse.up();
+  await page.waitForFunction(() => document.title.startsWith('saved.plymotion'));
+  const saved = await page.evaluate(() => JSON.parse(window.saved));
+  assert.equal(saved.edits.clips[id].startMs, p.clips.find(c => c.id === id).startMs + 500);
+  assert.deepEqual(saved.edits.assets, p.edits.assets);
+  assert.equal((await read()).revision, revision + 1);
+});
+
+test('cancelled or stale beat workers cannot overwrite later edits', async t => {
+  const page = await mcpEditor(t);
+  await menu(page, '面板', '镜头与卡点');
+  // Hold the real worker at the transfer boundary until cancellation or an edit.
+  await page.evaluate(() => {
+    window.Worker = class extends Worker {
+      postMessage(...args) { window.continueWorker = () => super.postMessage(...args); }
+      terminate() { window.continueWorker = null; super.terminate(); }
+    };
+  });
+  const begin = async () => {
+    await page.getByLabel('导入卡点音乐').setInputFiles({
+      name: 'test.wav', mimeType: 'audio/wav', buffer: Buffer.from(pcmWave(new Float32Array(48000))),
+    });
+    await page.waitForFunction(() => !!window.continueWorker);
+  };
+  const read = async () => (await mcp(page, 'get_project')).result;
+  const before = await read();
+  await begin();
+  await page.getByRole('button', { name: '取消检测' }).click();
+  await page.waitForFunction(() => window.continueWorker === null);
+  assert.deepEqual(await read(), before);
+  await begin();
+  const changed = await mcp(page, 'update_animation', { revision: before.revision, edits: { beats: [400] } });
+  await page.evaluate(() => window.continueWorker());
+  await page.getByText(/音乐或节拍已修改/).waitFor();
+  const after = await read();
+  assert.equal(after.revision, changed.result.revision);
+  assert.deepEqual(after.project.edits.beats, [400]);
+  assert.equal(after.project.edits.music, undefined);
+});

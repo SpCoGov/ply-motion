@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ComponentProps, type ReactNode } from 'react';
-import { seekTime, selectObject, selectTimelineItems, setFollow, beginEdit, finishEdit, editProject, undoEdit, copyClips, deleteTimelineSelection, selectKey, stepFrame } from '../app.ts';
+import { seekTime, selectObject, selectTimelineItems, setFollow, beginEdit, scheduleDrag, finishEdit, editProject, undoEdit, copyClips, deleteTimelineSelection, selectKey, stepFrame } from '../app.ts';
 import { locateTime, snapTime } from '../lib/playback.ts';
 import { useEditor, type Clip } from './store';
 import { editable, removable, copyable, clipTimeLimit, trackState, trackParent, effectTrack, propertyTrack } from '../lib/editing.ts';
@@ -210,8 +210,11 @@ export function TimelinePanel() {
     if (d.mode === 'move') delta = Math.max(-Math.min(...d.clips.map(c => c.startMs)), Math.min(delta, ...d.clips.map(c => clipTimeLimit(c) - c.startMs - c.durationMs)));
     else if (d.mode === 'left') delta = Math.max(-d.active.startMs, Math.min(delta, d.active.durationMs - frame));
     else delta = Math.max(frame - d.active.durationMs, Math.min(delta, clipTimeLimit(d.active) - anchor, 60000 - d.active.durationMs));
-    editProject(edits => { for (const c of d.clips) edits.clips[c.id] = { ...edits.clips[c.id],
-      startMs: c.startMs + (d.mode === 'right' ? 0 : delta), durationMs: c.durationMs + (d.mode === 'right' ? delta : d.mode === 'left' ? -delta : 0) }; }, true);
+    scheduleDrag(() => editProject(edits => {
+      for (const c of d.clips) edits.clips[c.id] = { ...edits.clips[c.id],
+        startMs: c.startMs + (d.mode === 'right' ? 0 : delta),
+        durationMs: c.durationMs + (d.mode === 'right' ? delta : d.mode === 'left' ? -delta : 0) };
+    }, true));
   };
   const endClip = (cancel = false) => { const d = clipDrag.current; if (d) { clipDrag.current = null; finishEdit(cancel); if (!cancel && !d.moved) { const range = model.map.ranges[project.segments.findIndex(s => s.id === d.active.moveId)]; seekTime((range?.start || 0) + d.active.startMs); } } };
   useEffect(() => () => endClip(true), []);
