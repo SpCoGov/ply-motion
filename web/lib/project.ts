@@ -119,7 +119,8 @@ export function regenerateProject(project: Project, { moveId, analysis = project
   const generated = createProject(parsePgn(project.pgn), { review: analysis?.review, depth: analysis?.depth, engineName: analysis?.engine,
     engineConfig: analysis?.settings, output: project.output,
     chesscom: project.assets.some(a => a.id === 'pieces' && a.source.kind === 'builtin' && a.source.id === 'chesscom-neo') });
-  const edits = structuredClone(project.edits);
+  // Regeneration only replaces the top-level pending list.
+  const edits = { ...project.edits };
   let result: Project = { ...generated, assets: project.assets, edits,
     segments: project.segments.map((s, i) => !moveId || s.id === moveId ? generated.segments[i] : s),
     clips: [...project.clips.filter(c => c.moveId === null || moveId && c.moveId !== moveId),
@@ -383,12 +384,15 @@ export function serializeProject(project: Project) {
 }
 
 const planCache = new WeakMap<Project, AnimationPlan[]>();
-let cachedPgn: string | undefined, cachedGame: Game;
+let cachedGame: Game | undefined;
+export function projectGame(project: Project): Game {
+  if (cachedGame?.pgn !== project.pgn) cachedGame = parsePgn(project.pgn);
+  return cachedGame;
+}
 export function projectPlans(project: Project): AnimationPlan[] {
   if (!planCache.has(project)) {
     const effective = editedProject(project);
-    if (cachedPgn !== project.pgn) { cachedPgn = project.pgn; cachedGame = parsePgn(project.pgn); }
-    const game = cachedGame, moves = project.analysis?.review.moves || game.moves;
+    const moves = project.analysis?.review.moves || projectGame(project).moves;
     const events = new Map<string, AnimationEvent[]>(effective.segments.map(s => [s.id, []]));
     for (const clip of effective.clips) if (clip.moveId !== null) events.get(clip.moveId)!.push({ at: clip.startMs, type: clip.effect as Effect, clipId: clip.id, motions: clip.motions, objectId: clip.objectId, ...clip.params,
       ...(project.edits?.clips[clip.id] || clip.copied ? { editorDuration: clip.durationMs, easing: clip.easing, hidden: clip.hidden, copied: clip.copied } : {}),

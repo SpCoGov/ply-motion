@@ -2,7 +2,7 @@ import type { Project, Edits, Clip, Effect, Easing, Keyframe, BoardElement, Piec
 import { validateCreation } from './creation.ts';
 import { same } from './value.ts';
 import { EFFECTS } from './types.ts';
-import { PIECE_KEYS, configuredAsset, audioPieceKey, validateEmbeddedAsset, MAX_EMBEDDED_DATA } from './assets.ts';
+import { PIECE_KEYS, configuredAsset, audioPieceKey, validateEmbeddedAsset, MAX_EMBEDDED_DATA, cloneEdits } from './assets.ts';
 import { cameraPose, resolveCamera, validateCameraBeats } from './camera-beats.ts';
 // Saved edits contain only user changes; the generated chess facts stay intact.
 export const properties: Record<string, { label: string; unit: string; value: number; min: number; max: number; step: number }> = {
@@ -58,6 +58,7 @@ function validateMediaChanges(before: Project, after: Project) {
 
 // Enforce locks at the shared edit boundary, including inspector and keyboard edits.
 export function validateTrackChanges(before: Project, after: Project) {
+  if (!Object.values(before.edits.trackStates || {}).some(s => s.locked) && !before.edits.overlays?.some(o => o.locked)) return;
   validateMediaChanges(before, after);
   const changed = (a: unknown, b: unknown) => !same(a, b);
   const check = (id: string, a: unknown, b: unknown) => {
@@ -156,7 +157,24 @@ export function editedProject(project: Project): Project {
   cache.set(project, result); cache.set(result, result); return result;
 }
 
+// Only this path may reuse verified media. Files and MCP candidates always
+// undergo the full validation below, even when IDs and lengths are unchanged.
+export function applyEdit(source: Project, change: (edits: Edits) => void): Project {
+  const edits = cloneEdits(source.edits);
+  change(edits);
+  const reuse = same(edits.assets, source.edits.assets);
+  if (reuse && source.edits.assets) edits.assets = source.edits.assets;
+  const project = { ...source, edits };
+  checkEdits(project, reuse);
+  validateTrackChanges(source, project);
+  return project;
+}
+
 export function validateEdits(project: Project) {
+  checkEdits(project, false);
+}
+
+function checkEdits(project: Project, reuseMedia: boolean) {
   const fail = () => { throw new Error('工程无效：编辑数据、关键帧或缓动越界'); };
   function check(value: unknown): asserts value { if (!value) fail(); }
   const fields = (o: unknown, keys: string[]) => check(o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every(k => keys.includes(k)));
@@ -165,8 +183,8 @@ export function validateEdits(project: Project) {
   fields(edits, ['objects', 'clips', 'copies', 'segments', 'pending', 'trackStates', 'assets', 'pieceAssets', 'boardStyle', 'camera', 'music', 'beats', 'beatSync', 'beatOffsets', 'beatStarts', 'overlays', 'composition', 'coordinates', 'audio']);
   for (const key of ['objects', 'clips', 'segments'] as const) check(edits[key] && typeof edits[key] === 'object' && !Array.isArray(edits[key]));
   check(Array.isArray(edits.copies) && edits.copies.length <= 10000);
-  const assetIds = new Set(project.assets.map(a => a.id));
-  if (edits.assets !== undefined) {
+  if (!reuseMedia && edits.assets !== undefined) {
+    const assetIds = new Set(project.assets.map(a => a.id));
     check(Array.isArray(edits.assets) && edits.assets.length <= 139);
     for (const asset of edits.assets) { validateEmbeddedAsset(asset); check(!assetIds.has(asset.id)); assetIds.add(asset.id); }
     check(edits.assets.reduce((sum, a) => sum + (a.source.kind === 'embedded' ? a.source.data.length : 0), 0) <= MAX_EMBEDDED_DATA);

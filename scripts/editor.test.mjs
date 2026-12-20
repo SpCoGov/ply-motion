@@ -4,6 +4,7 @@ import { parsePgn } from '../web/lib/game.ts';
 import { createProject, parseProject } from '../web/lib/project.ts';
 import { COMPOSITION } from '../web/lib/creation.ts';
 import { pcmWave } from '../web/lib/video.ts';
+import { detectBeats } from '../web/lib/beat-detection.ts';
 import { editor, menu, load, download } from './editor-fixture.mjs';
 
 const project = () => createProject(parsePgn('1. e4 e5 *'));
@@ -169,4 +170,23 @@ test('a long timeline can be previewed and sped up to fit the export budget', as
   assert.ok(await page.locator('#startVideo').isEnabled());
   await page.locator('#closeVideo').click();
   assert.equal((await download(page)).output.speed, 2);
+});
+
+test('beat detection runs in a worker and preserves the music and detected markers', async t => {
+  const page = await editor(t);
+  await load(page, project());
+  await menu(page, '面板', '镜头与卡点');
+  const samples = Float32Array.from({ length: 48000 * 3 }, (_, i) => i % 24000 < 1000 ? Math.sin(i * .04) * .9 : 0);
+  const wav = pcmWave(samples);
+  const values = new DataView(wav.buffer);
+  const decoded = samples.map((_, i) => values.getInt16(44 + i * 2, true) / 32768);
+  const expected = detectBeats([decoded], 48000);
+  assert.ok(expected.length > 0);
+  const worker = page.waitForEvent('worker', w => w.url().includes('beat-worker'));
+  await page.getByLabel('导入卡点音乐').setInputFiles({ name: 'beats.wav', mimeType: 'audio/wav', buffer: Buffer.from(wav) });
+  await worker;
+  await page.getByText(/检测到 .* 个节拍候选/).waitFor();
+  const saved = await download(page);
+  assert.deepEqual(saved.edits.beats, expected);
+  assert.equal(saved.edits.music.durationMs, 3000);
 });

@@ -5,6 +5,16 @@ export const PIECE_KEYS: PieceKey[] = ['wk', 'wq', 'wr', 'wb', 'wn', 'wp', 'bk',
 export const pieceName = (key: PieceKey) => (key[0] === 'w' ? '白' : '黑') + ({ k: '王', q: '后', r: '车', b: '象', n: '马', p: '兵' } as Record<string, string>)[key[1]];
 export const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
 export const MAX_EMBEDDED_DATA = 48 * 1024 * 1024;
+
+// structuredClone copies multi-megabyte data URLs. Only the containers need
+// copying: all fields in an Asset source are immutable primitive values.
+export function cloneEdits(edits: Edits): Edits {
+  const { assets, ...rest } = edits;
+  const copy: Edits = structuredClone(rest);
+  if (assets) copy.assets = assets.map(asset => ({ ...asset, source: { ...asset.source } }));
+  return copy;
+}
+
 export const BOARD_COLORS = { light: '#ebecd0', dark: '#779556' };
 export function boardSquareStyle(project: Project | undefined, tone: BoardTone) {
   const setting = project?.edits.boardStyle?.[tone];

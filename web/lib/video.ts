@@ -8,12 +8,11 @@ import { glyphSvg, statusGlyph, tacticGlyph } from './glyphs.ts';
 import { CLASS_ORDER, winPct, formatEval } from './review.ts';
 import { timeMap, locateTime, frameTime } from './playback.ts';
 import { editedProject, applyVisuals } from './editing.ts';
-import { projectPlans, projectSounds, projectTimeMap } from './project.ts';
+import { projectGame, projectPlans, projectSounds, projectTimeMap } from './project.ts';
 import { soundBuffers, scheduleSounds } from './audio.ts';
-import { parsePgn } from './game.ts';
 import { COMPOSITION, paintOverlays, OVERLAY_FONT } from './creation.ts';
 import type { Composition } from './types.ts';
-import { boardSquareStyle } from './assets.ts';
+import { boardSquareStyle, cloneEdits } from './assets.ts';
 import { exportDurationError, videoSettings } from './video-settings.ts';
 export { videoSettings } from './video-settings.ts';
 
@@ -248,8 +247,9 @@ export function paintVideoFrame(ctx: CanvasRenderingContext2D, board: BoardEleme
 
 // The export dialog and encoder sample the same scene and finished-video layout.
 export async function createVideoRenderer(project: Project, settings: VideoSettings, chesscom: boolean, signal: AbortSignal) {
-  const snapshot = structuredClone(project), effective = editedProject(snapshot);
-  const game = parsePgn(snapshot.pgn), plans = projectPlans(snapshot), moves = plans.map(plan => plan.move), flip = snapshot.output.flip;
+  const { edits, ...base } = project;
+  const snapshot = { ...structuredClone(base), edits: cloneEdits(edits) }, effective = editedProject(snapshot);
+  const game = projectGame(snapshot), plans = projectPlans(snapshot), moves = plans.map(plan => plan.move), flip = snapshot.output.flip;
   settings = videoSettings(settings);
   const schedule = videoSchedule(moves, game.outcome, settings, plans, projectSounds(snapshot), projectTimeMap(snapshot).duration);
   const first = snapshot.analysis?.review.moves[0];

@@ -15,7 +15,7 @@ import { updateCameraFrame } from './editor/camera-frame.ts';
 import { createProject, parseProject, serializeProject, projectPlans, projectSounds, projectTimeMap, regenerateProject, MAX_PROJECT_BYTES } from './lib/project.ts';
 import { soundWaveforms, scheduleSounds } from './lib/audio.ts';
 import { checkProjectMedia } from './lib/assets.ts';
-import { editedProject, emptyEdits, validateEdits, validateTrackChanges, applyVisuals, createHistory, removable, copyable, properties, sampleTrack, trackState, effectTrack } from './lib/editing.ts';
+import { editedProject, applyEdit, validateTrackChanges, applyVisuals, createHistory, removable, copyable, properties, sampleTrack, trackState, effectTrack } from './lib/editing.ts';
 import { objectProperties, type PropertySource } from './lib/object-properties.ts';
 import { validateMcpArguments } from './lib/mcp.ts';
 import { same } from './lib/value.ts';
@@ -131,7 +131,11 @@ export const editorSnapshot = () => ({ moves: state.game ? rows() : [], move: st
   selectedClipIds: state.selectedClipIds, selectedBeatTimes: state.selectedBeatTimes, selectedProperty: state.selectedProperty, selectedKeyTime: state.selectedKeyTime, autoKey: state.autoKey, canUndo: history.canUndo, canRedo: history.canRedo, editing: !!editBase,
   dirty: state.dirty, projectName: state.projectName, fileBusy: state.fileBusy });
 export function subscribeEditor(listener: (snapshot: ReturnType<typeof editorSnapshot>) => void) { editorListeners.add(listener); return () => editorListeners.delete(listener); }
-function notifyEditor() { currentMcpRevision(); for (const listener of editorListeners) listener(editorSnapshot()); }
+function notifyEditor() {
+  currentMcpRevision();
+  const snapshot = editorSnapshot();
+  for (const listener of editorListeners) listener(snapshot);
+}
 function updateProject(project: Project) { history.push(state.project, project); state.project = project; state.dirty = hasChanges(); notifyEditor(); }
 export function beginEdit() { if (!editBase) { stopPlaying(); editBase = state.project; notifyEditor(); } }
 export function finishEdit(cancel = false) {
@@ -141,20 +145,21 @@ export function finishEdit(cancel = false) {
   else history.push(before, state.project);
   state.dirty = hasChanges();
   if (cancel) rebuildPreview();
-  notifyEditor();
+  else notifyEditor();
 }
 function rebuildPreview() {
   const beats = new Set(state.project.edits.beats);
   state.selectedBeatTimes = state.selectedBeatTimes.filter(time => beats.has(time));
-  const time = state.timeMs; configurePlayback(); playback.seek(time); samplePosition(state.timeMs, true);
+  const time = state.timeMs; configurePlayback(); playback.seek(time);
 }
 export function editProject(change: (edits: Edits) => void, fromStart = false) {
   const own = !editBase; if (own) beginEdit();
   const source = fromStart ? editBase : state.project;
   try {
-    const edits = structuredClone(source!.edits || emptyEdits()); change(edits);
-    const project: Project = { ...source!, edits };
-    validateEdits(project); validateTrackChanges(source!, project); state.project = project; state.dirty = true; rebuildPreview(); if (own) finishEdit();
+    state.project = applyEdit(source!, change);
+    state.dirty = true;
+    rebuildPreview();
+    if (own) finishEdit();
   } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught)); if (own) finishEdit(true); message(error.message); return error.message; }
 }
 export function regenerateAnimation(moveId?: string) {
@@ -171,9 +176,8 @@ export function addBeatAtPlayhead() {
   if (state.fileBusy || editBase) return;
   const time = state.timeMs, beats = state.project.edits.beats || [];
   if (beats.some(t => Math.abs(t - time) < .0001)) return;
-  const project = { ...state.project, edits: { ...state.project.edits, beats: [...beats, time].sort((a, b) => a - b) } };
   try {
-    validateEdits(project); validateTrackChanges(state.project, project);
+    const project = applyEdit(state.project, e => { e.beats = [...beats, time].sort((a, b) => a - b); });
     // Marking a beat does not change animation timing or restart playing audio.
     updateProject(project);
   } catch (error) { const text = error instanceof Error ? error.message : String(error); message(text); return text; }
@@ -210,7 +214,7 @@ export function undoEdit(redo = false) {
   syncOutput(); renderMoves();
   if (state.review) renderReviewStatus();
   else { $('engineStatus').textContent = `${currentEngineProfile().name} · 就绪`; $('analyze').textContent = '开始分析'; $('progressText').textContent = '等待分析'; $('progress').value = 0; }
-  rebuildPreview(); notifyEditor();
+  rebuildPreview();
 }
 export function setAutoKey(value: boolean) { state.autoKey = value; state.selectedKeyTime = null; notifyEditor(); }
 export function selectKey(property: string, time: number | null) {
@@ -448,7 +452,6 @@ function renderPosition() {
     if (top < $('moves').scrollTop || top + selected.offsetHeight > $('moves').scrollTop + $('moves').clientHeight) $('moves').scrollTop = top - $('moves').clientHeight / 2;
   }
   renderEvaluation(move);
-  notifyEditor();
 }
 function cancelMotion() {
   state.motion?.scene.dispose(); state.motion = null; staticKey = null;
@@ -457,8 +460,9 @@ function cancelMotion() {
 function configurePlayback() {
   stopPlaying(); cancelMotion();
   plans = projectPlans(state.project); map = projectTimeMap(state.project);
+  let initial = true;
   playback = createPlayback({ duration: map.duration,
-    sample: time => samplePosition(time),
+    sample(time) { samplePosition(time, initial); initial = false; },
     now: () => playbackNow(),
     onStart: (time, end, speed, anchor) => {
       stopSounds();
@@ -579,7 +583,7 @@ function loadGame(game: Game, project = createProject(game, { chesscom: state.ch
   syncEngineControls();
   state.selectedObjectId = null; state.selectedClipId = null; state.selectedClipIds = []; state.selectedBeatTimes = []; state.selectedProperty = null; state.selectedKeyTime = null;
   selectedPropertySource = null;
-  configurePlayback(); renderMoves(); samplePosition(0, true);
+  configurePlayback(); renderMoves(); playback.seek(0);
 }
 function renderReviewStatus() {
   const result = state.review!;
@@ -652,7 +656,7 @@ async function analyze() {
     const project = regenerateProject(state.project, { analysis: { review: result, depth: settings.depth, engine: job.engine.name, settings } });
     state.review = result; updateProject(project);
     renderReviewStatus();
-    const time = state.timeMs; configurePlayback(); renderMoves(); playback.seek(time); samplePosition(state.timeMs, true);
+    const time = state.timeMs; configurePlayback(); renderMoves(); playback.seek(time);
     message(project.edits.pending?.length ? `分析完成，${project.edits.pending.length} 项修改暂未匹配，已保留待处理。` : '分析完成，点击步序即可查看着法。');
   } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught));
     if (state.job !== job) return;

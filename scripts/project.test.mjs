@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { parsePgn } from '../web/lib/game.ts';
 import { createProject, parseProject, projectSounds, serializeProject } from '../web/lib/project.ts';
 import { alignMovesToBeats, resolveCamera, cameraPose } from '../web/lib/camera-beats.ts';
-import { validateTrackChanges, editedProject } from '../web/lib/editing.ts';
+import { applyEdit, validateTrackChanges, editedProject, createHistory } from '../web/lib/editing.ts';
 import { assignPieceAsset, assignBoardStyle } from '../web/lib/assets.ts';
 import { newOverlay } from '../web/lib/creation.ts';
 import { previewFrameTime, frameTime } from '../web/lib/playback.ts';
@@ -113,4 +113,21 @@ test('frame sampling uses the exact settled frame at the end, including fraction
       assert.equal(previewFrameTime(frameTime(7.5, fps), fps, duration), frameTime(7, fps));
     }
   }
+});
+
+test('non-media edits and undo share assets while replacements validate an isolated draft', () => {
+  const p = createProject(game);
+  const audio = { id: 'custom:move', kind: 'audio', source: { kind: 'embedded', name: 'a.wav', durationMs: 1000, data: 'data:audio/wav;base64,AAAA' } };
+  assignPieceAsset(p.edits, ['wp'], 'move', audio);
+  const changed = applyEdit(p, e => { e.beats = [500]; });
+  assert.equal(changed.edits.assets, p.edits.assets);
+  assert.equal(p.edits.beats, undefined);
+  const history = createHistory();
+  history.push(p, changed);
+  assert.equal(history.undo(changed).edits.assets, p.edits.assets);
+  assert.throws(() => applyEdit(changed, e => { e.assets[0].source.data = 'data:audio/wav;base64,????'; }), /素材/);
+  assert.equal(p.edits.assets[0].source.data, 'data:audio/wav;base64,AAAA');
+  const replaced = applyEdit(changed, e => { e.assets[0].source.name = 'b.wav'; });
+  assert.notEqual(replaced.edits.assets, p.edits.assets);
+  assert.equal(changed.edits.assets[0].source.name, 'a.wav');
 });

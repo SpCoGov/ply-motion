@@ -62,3 +62,39 @@ test('docked, detached and dialog previews match the final PNG sent for encoding
   }, [docked, separate, dialog]);
   assert.deepEqual(matches, { previous: false, previews: [true, true, true] });
 });
+
+test('detached preview receives media once and can still draw subsequent edits', async t => {
+  const page = await editor(t, () => {
+    window.payloads = [];
+    const post = BroadcastChannel.prototype.postMessage;
+    BroadcastChannel.prototype.postMessage = function (value) {
+      if (value.project) window.payloads.push({ media: !!value.project.edits.assets, reuse: !!value.reuseAssets });
+      return post.call(this, value);
+    };
+  });
+  const p = createProject(parsePgn('1. e4 e5 *'));
+  const data = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 10;
+    canvas.getContext('2d').fillRect(0, 0, 10, 10);
+    return canvas.toDataURL();
+  });
+  p.edits.assets = [{ id: 'custom:image', kind: 'image', source: { kind: 'embedded', name: 'logo.png', data } }];
+  p.edits.overlays = [{ ...newOverlay(0, 'custom:image'), width: 100 }];
+  await load(page, p);
+  const popup = page.waitForEvent('popup');
+  await menu(page, '面板', '独立镜头预览');
+  const detached = await popup;
+  const canvas = detached.locator('.camera-preview-frame canvas');
+  const first = await canvas.elementHandle();
+  assert.ok((await page.evaluate(() => window.payloads)).some(p => p.media));
+  await page.bringToFront();
+  await page.evaluate(() => { window.payloads.length = 0; });
+  await page.locator('#flip').click();
+  await first.waitForElementState('hidden');
+  await canvas.waitFor();
+  const updates = await page.evaluate(() => window.payloads);
+  assert.ok(updates.length && updates.every(p => p.reuse && !p.media));
+  assert.equal(await detached.locator('[role="status"]').textContent(), '音频由主窗口播放');
+  await detached.close();
+});
