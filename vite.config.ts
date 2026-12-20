@@ -15,7 +15,7 @@ export default defineConfig({
     async closeBundle() {
       for (const name of ['vendor', 'assets', 'icon.svg'])
         await cp(resolve('web', name), resolve('dist', name), { recursive: true, filter: source => !source.endsWith('.ts') });
-      for (const name of ['LICENSE', 'LICENSE-GPL-3.0', 'THIRD_PARTY.md']) await cp(resolve(name), resolve('dist', name));
+      for (const name of ['LICENSE', 'THIRD_PARTY.md']) await cp(resolve(name), resolve('dist', name));
     },
   }],
   server: { host: '127.0.0.1', port: 4173, strictPort: true },

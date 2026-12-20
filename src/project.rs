@@ -90,17 +90,24 @@ fn write_project(path: &Path, content: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn open_project(app: tauri::AppHandle) -> Result<Option<OpenedProject>, String> {
+pub async fn open_project(
+    app: tauri::AppHandle,
+    path: Option<String>,
+) -> Result<Option<OpenedProject>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(file) = app
-            .dialog()
-            .file()
-            .add_filter("PlyMotion 工程", &["plymotion"])
-            .blocking_pick_file()
-        else {
-            return Ok(None);
+        let path = if let Some(path) = path {
+            PathBuf::from(path)
+        } else {
+            let Some(file) = app
+                .dialog()
+                .file()
+                .add_filter("PlyMotion 工程", &["plymotion"])
+                .blocking_pick_file()
+            else {
+                return Ok(None);
+            };
+            file.into_path().map_err(|e| e.to_string())?
         };
-        let path = file.into_path().map_err(|e| e.to_string())?;
         let content = read_project_with(&path, |relative| {
             let file = app
                 .dialog()
@@ -118,6 +125,62 @@ pub async fn open_project(app: tauri::AppHandle) -> Result<Option<OpenedProject>
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(windows)]
+pub fn register_file_drop(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::Manager;
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2File, ICoreWebView2WebMessageReceivedEventArgs2,
+        },
+        WebMessageReceivedEventHandler, take_pwstr,
+    };
+    use windows_core::{Interface, PWSTR};
+
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    let target = window.clone();
+    // Native Tauri file drops disable Dockview's HTML5 panel dragging on Windows.
+    window.with_webview(move |webview| unsafe {
+        let install = || -> windows_core::Result<()> {
+            let core = webview.controller().CoreWebView2()?;
+            let mut token = 0;
+            core.add_WebMessageReceived(
+                &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut message = PWSTR::null();
+                    args.TryGetWebMessageAsString(&mut message)?;
+                    let message = take_pwstr(message);
+                    let Some(request_id) = serde_json::from_str::<serde_json::Value>(&message)
+                        .ok()
+                        .filter(|v| v["type"] == "plymotion-file-drop")
+                        .and_then(|v| v["requestId"].as_u64())
+                    else {
+                        return Ok(());
+                    };
+                    let path = (|| -> windows_core::Result<String> {
+                        let objects = args.cast::<ICoreWebView2WebMessageReceivedEventArgs2>()?
+                            .AdditionalObjects()?;
+                        let file = objects.GetValueAtIndex(0)?.cast::<ICoreWebView2File>()?;
+                        let mut path = PWSTR::null();
+                        file.Path(&mut path)?;
+                        Ok(take_pwstr(path))
+                    })();
+                    let detail = serde_json::json!({ "requestId": request_id, "path": path.ok() });
+                    let _ = target.eval(&format!(
+                        "window.dispatchEvent(new CustomEvent('plymotion-file-drop', {{detail: {detail}}}))"
+                    ));
+                    Ok(())
+                })),
+                &mut token,
+            )
+        };
+        if let Err(error) = install() {
+            eprintln!("无法启用工程文件拖入：{error}");
+        }
+    })
 }
 
 #[tauri::command]
@@ -161,4 +224,43 @@ pub fn project_ready(state: tauri::State<'_, ProjectState>) {
 #[tauri::command]
 pub fn close_project_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window.destroy().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn opening_a_project_restores_its_sibling_assets() {
+        let dir = std::env::temp_dir().join(format!("ply-motion-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("棋谱 1.plymotion");
+        let image = concat!(
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+",
+            "AAAAH0lEQVR4AYSIsQ0AAAiDiP//rHZqtyYwwACbanybPg4AAP//A6LNzAAAAAZJ",
+            "REFUAwDosAQFdPHNIgAAAABJRU5ErkJggg=="
+        );
+        let project = json!({
+            "schemaVersion": 4,
+            "director": { "id": "classic", "version": 2 },
+            "edits": { "assets": [{
+                "id": "custom:icon", "kind": "image",
+                "source": { "kind": "embedded", "name": "piece.png", "data": image }
+            }] }
+        });
+        write_project(&path, &project.to_string()).unwrap();
+        let stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let source = &stored["edits"]["assets"][0]["source"];
+        assert_eq!(source["kind"], "relative");
+        let asset = dir.join(source["path"].as_str().unwrap());
+        assert_eq!(asset.parent().unwrap(), dir.join("棋谱 1.assets"));
+        let opened = read_project_with(&path, |_| panic!("unexpected relocation")).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&opened).unwrap(), project);
+
+        fs::remove_file(asset).unwrap();
+        fs::remove_dir(dir.join("棋谱 1.assets")).unwrap();
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 }

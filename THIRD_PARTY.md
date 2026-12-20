@@ -13,7 +13,7 @@ Original PlyMotion code is licensed under Apache-2.0; see `LICENSE`. Third-party
 - Source: https://github.com/Barabosik/chess-analyzer
 - Local source revision: `b89cbf1`, read from `D:\chess-analyzer`.
 - Adapted files, migrated to TypeScript: `web/lib/review.ts`, `motifs.ts`, `engine.ts`, `board.ts`.
-- Upstream author/contributors retain their copyright and GPLv3 license. GPL version 3 text is preserved in `LICENSE-GPL-3.0`.
+- Upstream authors and contributors retain their copyright and [GPLv3 license](https://www.gnu.org/licenses/gpl-3.0.html).
 - PlyMotion modifications: Forced/Miss classifications, SVG marks, transposition-aware opening-position matching, full UCI move history, worker cancellation/errors, Chess.com local piece selection and image accessibility.
 - Terminal detection uses chess.js board/history and explicit PGN termination metadata; it does not reproduce all platform adjudication rules.
 

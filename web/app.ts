@@ -686,13 +686,22 @@ export async function saveCurrentProject(saveAs = false) {
   } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught)); message(`保存工程失败：${error.message || error}`); return false; }
   finally { savingProject = false; state.fileBusy = previousBusy; notifyEditor(); }
 }
-async function confirmProjectReplacement() {
+function sameProjectPath(a: string, b: string) {
+  if (a === b) return true;
+  // The Windows picker and WebView2 can disagree on drive case and separators.
+  const windowsPath = (path: string) => path.replaceAll('/', '\\').replace(/^\\\\\?\\/, '').toLowerCase();
+  return /^(?:[a-z]:[\\/]|\\\\)/i.test(a) && windowsPath(a) === windowsPath(b);
+}
+async function confirmProjectReplacement(openingPath: string | null = null) {
   if (!state.dirty) return true;
   const dialog = $('unsavedDialog');
   dialog.returnValue = 'cancel'; dialog.showModal();
   const choice = await new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true }));
-  if (choice === 'save') return saveCurrentProject();
-  return choice === 'discard';
+  if (choice !== 'save') return choice === 'discard';
+  if (!await saveCurrentProject()) return false;
+  // The candidate was read before saving. Keep the new state and undo history
+  // if Save (including the first Save As) just overwrote that same file.
+  return !openingPath || !state.projectPath || !sameProjectPath(openingPath, state.projectPath);
 }
 async function checkProjectAssets(project: Project) {
   await Promise.all((project.edits.assets || []).filter(a => a.kind === 'image').map(async asset => {
@@ -711,17 +720,50 @@ async function checkProjectAssets(project: Project) {
 async function openProjectContent(content: string, path: string | null, name: string) {
   const project = parseProject(content); // Validate before offering to discard the current work.
   await checkProjectAssets(project);
-  if (!await confirmProjectReplacement()) return;
+  if (!await confirmProjectReplacement(path)) return;
   loadGame(parsePgn(project.pgn), project, path, name, false);
   message('工程已打开，分析与动画快照已恢复。');
 }
-export async function openCurrentProject() {
+let dropRequestId = 0;
+async function droppedProjectPath(file: File): Promise<string | null> {
+  const webview = window.chrome?.webview;
+  const post = webview?.postMessageWithAdditionalObjects?.bind(webview);
+  if (!post) return null;
+
+  // A missing native handler must not keep the editor busy indefinitely.
+  // Ignore late replies once the picker or a subsequent drop has taken over.
+  const requestId = ++dropRequestId;
+  return new Promise(resolve => {
+    function finish(path: string | null) {
+      clearTimeout(timeout);
+      window.removeEventListener('plymotion-file-drop', receive);
+      resolve(path);
+    }
+    function receive(event: Event) {
+      const detail = (event as CustomEvent<{ requestId: number; path?: string }>).detail;
+      if (detail?.requestId === requestId) finish(detail.path || null);
+    }
+    const timeout = window.setTimeout(() => finish(null), 3000);
+    window.addEventListener('plymotion-file-drop', receive);
+    try { post(JSON.stringify({ type: 'plymotion-file-drop', requestId }), [file]); }
+    catch { finish(null); }
+  });
+}
+export async function openCurrentProject(file?: File) {
   if (state.fileBusy) return;
-  if (!window.__TAURI__) { $('projectFile').click(); return; }
+  const tauri = window.__TAURI__;
+  if (!tauri && !file) { $('projectFile').click(); return; }
   state.fileBusy = true; notifyEditor();
   try {
-    const file = await window.__TAURI__.core.invoke<{ content: string; path: string } | null>('open_project');
-    if (file) await openProjectContent(file.content, file.path, file.path.split(/[\\/]/).at(-1)!);
+    if (tauri) {
+      const path = file ? await droppedProjectPath(file) : null;
+      if (file && !path) message('无法获取拖入文件的路径，请在对话框中选择该工程以加载关联素材。');
+      const opened = await tauri.core.invoke<{ content: string; path: string } | null>('open_project', { path });
+      if (opened) await openProjectContent(opened.content, opened.path, opened.path.split(/[\\/]/).at(-1)!);
+    } else if (file) {
+      if (file.size > MAX_PROJECT_BYTES) throw new Error('工程文件不能超过 64 MB');
+      await openProjectContent(await file.text(), null, file.name);
+    }
   } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught)); message(`打开工程失败：${error.message || error}`); }
   finally { state.fileBusy = false; notifyEditor(); }
 }
@@ -788,16 +830,27 @@ $('importForm').onsubmit = async event => {
   catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught)); $('importError').textContent = '导入失败：' + error.message; }
   finally { state.fileBusy = false; notifyEditor(); }
 };
-$('projectFile').onchange = async event => {
-  const file = (event.target as HTMLInputElement).files![0]; (event.target as HTMLInputElement).value = '';
-  if (!file || state.fileBusy) return;
-  state.fileBusy = true; notifyEditor();
-  try {
-    if (file.size > MAX_PROJECT_BYTES) throw new Error('工程文件不能超过 64 MB');
-    await openProjectContent(await file.text(), null, file.name);
-  } catch (caught) { const error = caught instanceof Error ? caught : new Error(String(caught)); message(`打开工程失败：${error.message || error}`); }
-  finally { state.fileBusy = false; notifyEditor(); }
+$('projectFile').onchange = event => {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0]; input.value = '';
+  if (file) void openCurrentProject(file);
 };
+window.addEventListener('dragover', event => {
+  if (event.dataTransfer?.types.includes('Files')) {
+    event.preventDefault(); event.stopPropagation();
+    event.dataTransfer.dropEffect = state.fileBusy ? 'none' : 'copy';
+  }
+}, true);
+window.addEventListener('drop', event => {
+  if (!event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault(); event.stopPropagation();
+  const files = [...event.dataTransfer.files];
+  if (files.length !== 1 || !/\.plymotion$/i.test(files[0].name)) {
+    message('请一次拖入一个 .plymotion 工程文件。'); return;
+  }
+  if (state.fileBusy) { message('正在处理工程文件，请稍后再拖入。'); return; }
+  void openCurrentProject(files[0]);
+}, true);
 $('analyze').onclick = analyze;
 $('flip').onclick = () => { stopPlaying(); state.flip = !state.flip; updateProject({ ...state.project, output: { ...state.project.output, flip: state.flip } }); refreshPreview(); };
 for (const [id, target] of [['first', () => 0], ['prev', () => state.ply - 1], ['next', () => state.ply + 1], ['last', () => rows().length]] as const) {

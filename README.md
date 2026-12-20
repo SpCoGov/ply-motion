@@ -27,6 +27,7 @@ cargo install tauri-cli --version "^2" --locked
 | --- | --- |
 | `pnpm frontend:dev` | 浏览器开发预览 |
 | `pnpm typecheck` | TypeScript 类型检查 |
+| `pnpm test:project` | 构建前端并测试工程打开与拖入流程，首次运行前执行 `pnpm exec playwright install chromium` |
 | `pnpm frontend:build` | 构建前端到 `dist/` |
 | `pnpm build` | 构建前端和 `target/release/ply-motion.exe` |
 | `cargo tauri build` | 构建桌面安装包 |
@@ -36,11 +37,11 @@ cargo install tauri-cli --version "^2" --locked
 
 ## 工程与编辑
 
-在「工程」菜单打开、保存或另存为 `.plymotion`，快捷键为 `Ctrl+O`、`Ctrl+S`、`Ctrl+Shift+S`。桌面版的自定义素材保存在同名 `.assets` 目录，复制工程时需一并复制；浏览器预览保存为单文件下载副本。
+在「工程」菜单打开、保存或另存为 `.plymotion`，快捷键为 `Ctrl+O`、`Ctrl+S`、`Ctrl+Shift+S`。也可以将单个工程文件拖入主窗口。桌面版无法直接获取拖入文件的路径时，会弹出对话框，请在其中选择该工程。
+
+桌面版的自定义素材保存在同名 `.assets` 目录，复制工程时需一并复制。浏览器预览使用内嵌素材的单文件副本。
 
 点击棋子或时间线片段，在属性面板修改坐标、缩放、旋转、透明度及关键帧。支持暂停、拖动时间尺和使用 `,` / `.` 逐帧定位。「面板」菜单可打开镜头、音乐卡点、素材和构图编辑面板。
-
-动画操作见 [动画说明](docs/animation.md)，视频参数与取消处理见 [视频导出说明](docs/video-export.md)。
 
 ## MCP 接入
 
@@ -87,4 +88,4 @@ Chess.com 资源和用户提供的提取 SVG 不属于本项目 Apache-2.0 授�
 
 本项目原创代码按 **Apache-2.0** 发布，详见 [LICENSE](LICENSE)；第三方代码和素材保留各自许可证，详见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
-`web/lib/review.ts`、`motifs.ts`、`engine.ts`、`board.ts` 复用了 Barabosik/chess-analyzer 的 GPLv3 代码，仍保留 GPLv3 授权，完整文本见 [LICENSE-GPL-3.0](LICENSE-GPL-3.0)。包含这些代码的完整应用仍须按 GPLv3 的要求分发；将项目原创代码改为 Apache-2.0 不会改变上游代码的授权。参见 [Apache 官方兼容性说明](https://www.apache.org/licenses/GPL-compatibility.html)。
+`web/lib/review.ts`、`motifs.ts`、`engine.ts`、`board.ts` 复用了 Barabosik/chess-analyzer 的 GPLv3 代码，仍保留 [GPLv3 授权](https://www.gnu.org/licenses/gpl-3.0.html)。包含这些代码的完整应用仍须按 GPLv3 的要求分发。将项目原创代码改为 Apache-2.0 不会改变上游代码的授权。参见 [Apache 官方兼容性说明](https://www.apache.org/licenses/GPL-compatibility.html)。
