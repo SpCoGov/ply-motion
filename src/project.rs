@@ -153,11 +153,13 @@ pub fn register_file_drop(app: &tauri::App) -> tauri::Result<()> {
                     let mut message = PWSTR::null();
                     args.TryGetWebMessageAsString(&mut message)?;
                     let message = take_pwstr(message);
-                    if !serde_json::from_str::<serde_json::Value>(&message).ok()
-                        .is_some_and(|v| v["type"] == "plymotion-file-drop")
-                    {
+                    let Some(request_id) = serde_json::from_str::<serde_json::Value>(&message)
+                        .ok()
+                        .filter(|v| v["type"] == "plymotion-file-drop")
+                        .and_then(|v| v["requestId"].as_u64())
+                    else {
                         return Ok(());
-                    }
+                    };
                     let path = (|| -> windows_core::Result<String> {
                         let objects = args.cast::<ICoreWebView2WebMessageReceivedEventArgs2>()?
                             .AdditionalObjects()?;
@@ -166,10 +168,7 @@ pub fn register_file_drop(app: &tauri::App) -> tauri::Result<()> {
                         file.Path(&mut path)?;
                         Ok(take_pwstr(path))
                     })();
-                    let detail = match path {
-                        Ok(path) => serde_json::json!({ "path": path }),
-                        Err(error) => serde_json::json!({ "error": error.to_string() }),
-                    };
+                    let detail = serde_json::json!({ "requestId": request_id, "path": path.ok() });
                     let _ = target.eval(&format!(
                         "window.dispatchEvent(new CustomEvent('plymotion-file-drop', {{detail: {detail}}}))"
                     ));
@@ -225,4 +224,43 @@ pub fn project_ready(state: tauri::State<'_, ProjectState>) {
 #[tauri::command]
 pub fn close_project_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window.destroy().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn opening_a_project_restores_its_sibling_assets() {
+        let dir = std::env::temp_dir().join(format!("ply-motion-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("棋谱 1.plymotion");
+        let image = concat!(
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+",
+            "AAAAH0lEQVR4AYSIsQ0AAAiDiP//rHZqtyYwwACbanybPg4AAP//A6LNzAAAAAZJ",
+            "REFUAwDosAQFdPHNIgAAAABJRU5ErkJggg=="
+        );
+        let project = json!({
+            "schemaVersion": 4,
+            "director": { "id": "classic", "version": 2 },
+            "edits": { "assets": [{
+                "id": "custom:icon", "kind": "image",
+                "source": { "kind": "embedded", "name": "piece.png", "data": image }
+            }] }
+        });
+        write_project(&path, &project.to_string()).unwrap();
+        let stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let source = &stored["edits"]["assets"][0]["source"];
+        assert_eq!(source["kind"], "relative");
+        let asset = dir.join(source["path"].as_str().unwrap());
+        assert_eq!(asset.parent().unwrap(), dir.join("棋谱 1.assets"));
+        let opened = read_project_with(&path, |_| panic!("unexpected relocation")).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&opened).unwrap(), project);
+
+        fs::remove_file(asset).unwrap();
+        fs::remove_dir(dir.join("棋谱 1.assets")).unwrap();
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 }
