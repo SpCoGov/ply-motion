@@ -1,0 +1,54 @@
+/* React and DOM buttons use the same sizes, focus treatment and state colors. */
+.material-icon,.piece-icon {
+  display:inline-block; flex:none; width:var(--icon-size,18px); height:var(--icon-size,18px);
+  vertical-align:middle; pointer-events:none;
+}
+.material-icon { background:currentColor; mask-size:contain; mask-repeat:no-repeat; mask-position:center; }
+.piece-icon { object-fit:contain; filter:drop-shadow(0 0 1px white); }
+.keyframe-icon { display:block; fill:currentColor; pointer-events:none; }
+[aria-pressed=false].ui-button .keyframe-icon { fill:none; }
+
+.ui-button {
+  --button-size:30px; --icon-size:18px;
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; vertical-align:middle;
+  height:var(--button-size); padding:0 10px; border:1px solid #484848; border-radius:4px;
+  font-size:12px; font-weight:500; white-space:nowrap; background:var(--control); color:var(--text);
+  transition:background-color .15s,color .15s,border-color .15s;
+}
+.ui-button[hidden] { display:none; }
+.ui-button.ui-sm { --button-size:25px; --icon-size:16px; padding:0 7px; gap:4px; font-size:11px; }
+.ui-button.ui-icon-only { flex:none; padding:0; width:var(--button-size); }
+.ui-button[aria-pressed]:has(.keyframe-icon) { transition:none; }
+.ui-button:where(:enabled:hover) { background:var(--control-hover); border-color:#606060; }
+.ui-button:where([aria-pressed=true],[data-state=open]) { color:var(--selected-text); border-color:var(--accent); background:var(--selected); }
+.ui-button:where(:enabled:active) { background:var(--selected); }
+.ui-accent { color:var(--accent-text); background:var(--accent); border-color:transparent; font-weight:600; }
+.ui-accent:where(:enabled:hover) { background:var(--accent-hover); }
+
+/* Keep text actions transparent even when hovered, pressed or disabled. */
+.ui-ghost,.ui-button:not(:has(.material-icon,img,svg)) {
+  background:transparent; border-color:transparent; color:var(--muted); box-shadow:none;
+}
+.ui-ghost:where(:enabled:hover,:focus-visible),.ui-button:not(:has(.material-icon,img,svg)):enabled:hover { color:var(--accent-hover); }
+.ui-ghost:where([aria-pressed=true]) { color:var(--accent); }
+
+.dialog-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:18px; }
+.dialog-actions .ui-accent { margin-left:auto; }
+.property-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+
+.ui-menu { min-width:210px; padding:5px; border:1px solid #484848; background:var(--header); color:var(--text); border-radius:6px; box-shadow:0 12px 36px #0008; z-index:1000; max-height:80vh; overflow:auto; }
+.ui-menu-item { display:flex; align-items:center; gap:9px; font-size:12px; padding:8px 10px; border-radius:3px; outline:none; cursor:default; }
+.ui-menu-item[data-highlighted] { background:#36577a; color:white; }
+.ui-menu-item[data-disabled] { opacity:.45; }
+.ui-menu-item[role=menuitemradio][aria-checked=false] > [data-state=unchecked] { visibility:hidden; }
+.ui-menu-label { color:var(--muted); font-size:10px; padding:7px 10px; }
+.ui-menu-separator { height:1px; background:#454545; margin:4px; }
+
+.scrub-number {
+  min-width:0; padding:4px 6px; border:1px solid #484848; border-radius:3px; background:var(--bg);
+  color:var(--text); font:11px Consolas,monospace; touch-action:none; appearance:textfield;
+}
+.scrub-number::-webkit-inner-spin-button,.scrub-number::-webkit-outer-spin-button { appearance:none; margin:0; }
+.scrub-number[readonly] { cursor:ew-resize; color:var(--accent); border-color:transparent; background:transparent; }
+.scrub-number[readonly]:enabled:hover { border-bottom-color:#707070; }
+.scrub-number:disabled { color:var(--muted); cursor:default; }

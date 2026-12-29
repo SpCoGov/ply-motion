@@ -1,24 +1,45 @@
 .motion-controls{display:flex;align-items:center;gap:9px;margin:12px 0 0 35px;flex-wrap:wrap;font-size:11px;color:var(--muted)}
 .motion-controls label{display:flex;align-items:center;gap:4px}.motion-controls input{accent-color:var(--accent)}
 .motion-controls button,.motion-controls select{padding:5px 8px;font-size:11px}.motion-controls #motionPhase{margin-left:auto;font-size:10px}
-.motion-piece{position:absolute;width:11.25%;height:11.25%;object-fit:contain;z-index:7;pointer-events:none;user-select:none;transform-origin:50% 75%;filter:drop-shadow(0 2px 1px #0003);will-change:transform,opacity}
-.motion-piece.motion-victim{z-index:6;transform-origin:center}
+/* The live board and video painter share this order, including during captures
+   and the switch from moving sprites to stationary pieces. */
+/* The board is an isolated stacking context. Negative V layers paint behind
+   the square backgrounds, including when a marker extends past an edge. */
+[data-surface-hidden=true]>.sq{background:none!important}
+[data-surface-hidden=true]>.sq>.coord{visibility:hidden!important;pointer-events:none!important}
+.sq.hl::after,.move-highlight,.relation-flash{z-index:0}
+/* Fallbacks before the object's persisted stacking order is applied. */
+.square-mark[data-shape="fill"],.square-mark[data-behind="true"]{z-index:10000000}
+.pc{z-index:20000000}
+.coord{z-index:1}
+.motion-piece.motion-victim{z-index:40000000}
+.motion-piece{z-index:50000000}
+.square-mark{z-index:60000000}
+.arrows{z-index:70000000}
+.sq>.badge{z-index:80000000}
+.sq>.badge.nag-particle-anchor{z-index:80000001}
+.motion-piece{position:absolute;width:11.25%;height:11.25%;object-fit:contain;pointer-events:none;user-select:none;transform-origin:50% 75%;filter:drop-shadow(0 2px 1px #0003);will-change:transform,opacity}
+.motion-piece.motion-victim{transform-origin:center}
 .motion-active .pc{transform-origin:50% 75%}
-.motion-active .badge{z-index:8}
+.pc.fallen-king{transform-origin:50% 75%;transform:translate(-25%,-20%) rotate(90deg)}
+.sq>.badge.nag-opposite{left:0;right:auto}
+.sq:nth-child(8n)>.badge.nag-opposite{left:auto;right:0}
 .nag-badge .original-icon{position:relative;z-index:1;filter:drop-shadow(0 0 .075em var(--nag-color))}
 .nag-ring,.nag-halo{position:absolute;border-radius:50%;pointer-events:none;color:var(--nag-color)}
 .nag-ring{inset:-.05em;border:.025em solid currentColor;box-shadow:0 0 .0625em currentColor,inset 0 0 .05em currentColor}
 .nag-halo{inset:-80%;background:radial-gradient(circle,currentColor,transparent 70%)}
-.motion-active .nag-particle-anchor{padding:0;border:0;box-shadow:none;pointer-events:none;z-index:9}
+.motion-active .nag-particle-anchor{padding:0;border:0;box-shadow:none;pointer-events:none}
 .nag-particle{position:absolute;left:50%;top:50%;width:.055em;height:.055em;margin:-.0275em;border-radius:50%;background:#fff;color:var(--nag-color);box-shadow:0 0 .07em currentColor;pointer-events:none}
 .sq{--attack-fill:#ff9275;--defense-fill:#78b0f0;--xray-fill:#ecb199}
 .sq.l{--attack-fill:#ffc7b6;--defense-fill:#b7d9ff;--xray-fill:#ffdfd1}
-.move-highlight,.relation-flash{position:absolute;inset:0;pointer-events:none;z-index:0}
+.move-highlight,.relation-flash{position:absolute;inset:0;pointer-events:none}
 .relation-flash.defense-path{background:var(--defense-fill)}
 .relation-flash.attack-path{background:var(--attack-fill)}
 .relation-flash.xray-path{background:var(--xray-fill)}
 .relation-flash.under-attack{background:#ff3b20}
 /* Animated highlight layers crossfade; defense can cover them without gaps. */
-.motion-active .sq.hl::after,.sq.hl .attack-path,.sq.hl .xray-path{display:none}
+.motion-active .sq.hl::after,.sq.hl[data-custom-highlight]::after,.attack-path.on-highlight:not([data-path]),.xray-path.on-highlight:not([data-path]){display:none}
+.square-mark,.annotation-paint,.square-mark img{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.square-mark img{object-fit:contain}
 .motion-active .badge.status-win{filter:drop-shadow(0 0 .075em #ffd55e80)}
 @media(max-width:760px){.motion-controls{gap:7px}.motion-controls #motionPhase{width:100%;margin-left:0}}

@@ -1,10 +1,14 @@
-import type { Color, Move, ClassId, OutcomeMarker, BoardElement, Project, PieceKey } from './types.ts';
+import { effectEnabled } from './effect-switches.ts';
+import type { Color, Move, NagId, OutcomeMarker, BoardElement, Project, PieceKey } from './types.ts';
+import { pieceName } from './chess-labels.ts';
+import { nagKey } from './layers.ts';
 import { configuredAsset, boardSquareStyle } from './assets.ts';
-export type BoardOptions = { flip?: boolean; chesscom?: boolean; project?: Project; lastMove?: Move | null; badge?: { square: string; cls: ClassId } | null; hlClass?: ClassId | null; selected?: string | null; targets?: string[]; arrows?: { from: string; to: string; color?: string }[]; marks?: { square: string; color?: string }[]; outcomeBadges?: OutcomeMarker[]; onSquareClick?: ((square: string) => void) | null; onSquareDown?: ((square: string, event: PointerEvent) => void) | null };
+import { coordinateColor } from './color-preview.ts';
+export type BoardOptions = { flip?: boolean; chesscom?: boolean; project?: Project; lastMove?: Move | null; badge?: { square: string; cls: NagId } | null; hlClass?: NagId | null; selected?: string | null; targets?: string[]; arrows?: { from: string; to: string; color?: string }[]; marks?: { square: string; color?: string }[]; outcomeBadges?: OutcomeMarker[]; kingFallen?: boolean; onSquareClick?: ((square: string) => void) | null; onSquareDown?: ((square: string, event: PointerEvent) => void) | null };
 // Adapted from Barabosik/chess-analyzer @ b89cbf1 (GPL-3.0). See THIRD_PARTY.md.
 // Renders a chess position from a FEN into a grid of squares, with last-move
 // highlight, a classification badge, coordinates, and optional click-to-move.
-import { CLASSES, moveClass } from "./review.ts";
+import { moveNag, nagColor } from "./nags.ts";
 import { glyphSvg, statusGlyph } from "./glyphs.ts";
 
 // cburnett SVG piece set (GPL). Path is relative to the HTML document base.
@@ -15,10 +19,21 @@ export function pieceSource(type: string, color: string, chesscom = false, proje
   return chesscom ? `assets/chesscom/pieces/${color}${type.toLowerCase()}.png` : PIECES + color + type.toUpperCase() + '.svg';
 }
 
+// The individual scale composes with the animated transform (including custom presets).
+export function sizeNag(el: HTMLElement, project?: Project, ply?: number) {
+  if (!ply || !project) return;
+  const id = project.segments[ply - 1].id;
+  el.dataset.layerKey = nagKey(id);
+  if (!el.classList.contains('nag-particle-anchor')) el.dataset.nagPly = String(ply);
+  const size = project.edits.annotations?.[id]?.nagSize;
+  if (size && size !== 1) el.style.scale = String(size);
+}
+
 export function renderBoard(el: BoardElement, fen: string, opts: BoardOptions = {}) {
   const { flip = false, lastMove = null, badge = null, hlClass = null, selected = null, targets = [], arrows = [],
     marks = [], outcomeBadges = [], onSquareClick = null, onSquareDown = null, chesscom = false, project } = opts;
-  const highlight = hlClass || moveClass(lastMove);
+  const showHighlight = lastMove && effectEnabled(project,lastMove.ply,'highlight');
+  const highlight = opts.hlClass === undefined ? moveNag(lastMove) : hlClass;
   const stm = fen.split(" ")[1] || "w";
   const rowsFen = fen.split(" ")[0].split("/");
   const grid = rowsFen.map((fr: string) => {
@@ -48,23 +63,23 @@ export function renderBoard(el: BoardElement, fen: string, opts: BoardOptions = 
       const surface = styles[light ? 'light' : 'dark'];
       if (project?.edits.boardStyle) sq.style.backgroundColor = surface.color;
       if (surface.texture) { sq.style.backgroundImage = `url("${surface.texture}")`; sq.style.backgroundSize = 'cover'; sq.style.backgroundPosition = 'center'; }
-      if (lastMove && (name === lastMove.from || name === lastMove.to)) {
+      if (showHighlight && (name === lastMove.from || name === lastMove.to)) {
         sq.classList.add("hl");
-        if (highlight && CLASSES[highlight]) {
-          sq.style.setProperty("--hl-col", "var(" + CLASSES[highlight].v + ")");
-        }
+        if (highlight) sq.style.setProperty("--hl-col", nagColor(highlight));
       }
       if (selected === name) sq.classList.add("sel");
 
+      const outcome = outcomeBadges.find(mark => mark.square === name);
       if (piece) {
         const isWhite = piece === piece.toUpperCase();
         // Pieces of the side to move can be picked up and dragged.
         if (isWhite === (stm === "w")) sq.classList.add("grabbable");
         const pc = document.createElement("img");
         pc.className = "pc";
+        if (outcome?.icon === 'loss' && opts.kingFallen) pc.classList.add('fallen-king');
         const color = isWhite ? 'w' : 'b';
         pc.src = pieceSource(piece, color, chesscom, project);
-        pc.alt = (isWhite ? '白' : '黑') + (({ p: '兵', n: '马', b: '象', r: '车', q: '后', k: '王' } as Record<string, string>)[piece.toLowerCase()]);
+        pc.alt = pieceName((color + piece.toLowerCase()) as PieceKey);
         pc.draggable = false;
         sq.appendChild(pc);
       }
@@ -73,21 +88,20 @@ export function renderBoard(el: BoardElement, fen: string, opts: BoardOptions = 
         dot.className = "target" + (piece ? " cap" : "");
         sq.appendChild(dot);
       }
-      const outcome = outcomeBadges.find(mark => mark.square === name);
-      // A square has one badge slot; final result takes priority over move quality.
-      if (badge && name === badge.square && !outcome) {
+      // Keep the real result in its corner when a manual annotation shares the king's square.
+      if (badge && (!lastMove || effectEnabled(project,lastMove.ply,'nag')) && name === badge.square && (!outcome || lastMove && project?.edits.annotations?.[project.segments[lastMove.ply - 1].id]?.nag)) {
         const b = document.createElement("div");
-        b.className = "badge";
-        b.style.background = "var(" + CLASSES[badge.cls].v + ")";
+        b.className = outcome ? 'badge nag-opposite' : 'badge';
+        sizeNag(b, project, lastMove?.ply);
+        b.style.background = nagColor(badge.cls);
         b.innerHTML = glyphSvg(badge.cls);
-        b.dataset.g = CLASSES[badge.cls].g;
         sq.appendChild(b);
       }
       if (outcome) {
         const b = document.createElement('span');
         b.className = `badge outcome-badge side-${outcome.side} status-${outcome.icon}`;
         b.title = outcome.title; b.setAttribute('aria-label', outcome.title);
-        b.innerHTML = statusGlyph(outcome.icon, outcome.side); sq.appendChild(b);
+        b.innerHTML = statusGlyph(outcome.icon); sq.appendChild(b);
       }
       if (dc === 0) {
         const c = document.createElement("div");
@@ -98,8 +112,7 @@ export function renderBoard(el: BoardElement, fen: string, opts: BoardOptions = 
         c.className = "coord f"; c.textContent = file; sq.appendChild(c);
       }
       if (project?.edits.boardStyle) {
-        const rgb = surface.color.match(/[\da-f]{2}/ig)!.map(n => parseInt(n, 16));
-        const foreground = rgb[0] * .299 + rgb[1] * .587 + rgb[2] * .114 > 140 ? '#242424' : '#f4f4f4';
+        const foreground = coordinateColor(surface.color);
         sq.querySelectorAll<HTMLElement>('.coord').forEach(c => { c.style.color = foreground; });
       }
       if (onSquareClick) sq.addEventListener("click", () => onSquareClick(name));

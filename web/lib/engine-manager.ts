@@ -1,17 +1,22 @@
+import { subscribeLocale, tr } from './i18n.ts';
 import type { EngineSource, EngineSettings } from './types.ts';
 import type { UciOption } from './engine.ts';
+import { componentKey, componentName, isComponent, type ComponentEntry } from './components.ts';
 type Profile = EngineSource & { id: string; settings: EngineSettings };
 type EngineInfo = { name: string; author: string; options: Record<string, UciOption>; path: string; type: string };
 type EngineSnapshot = { entries: Profile[]; selected: string; settings: EngineSettings; busy: boolean; analyzing: boolean; info: EngineInfo | null; error: string; ready: boolean };
 import { Engine, BUILTIN_ENGINE_URL, DEFAULT_ENGINE_SETTINGS, engineSettings } from './engine.ts';
 
 const key = 'plymotion.engines.v1';
-const builtin: Profile = { id: 'builtin', name: 'Stockfish 18 Lite', url: BUILTIN_ENGINE_URL, settings: { ...DEFAULT_ENGINE_SETTINGS } };
+let builtinEngineName: string | undefined;
+const builtin: Profile = { id: 'builtin', get name() { return builtinEngineName ?? tr('component.stockfishLite'); }, url: BUILTIN_ENGINE_URL, settings: { ...DEFAULT_ENGINE_SETTINGS } };
+let installedProfiles: ComponentEntry[] = [];
+const engineType = (path?: string) => isComponent(path) ? tr('engine.installedUci') : path ? tr('engine.localUci') : tr('engine.builtinWasm');
 let entries: Profile[] = [builtin], selected = builtin.id, instance: Engine | null = null, booting: Promise<Engine> | null = null, busy = false, analyzing = false, info: EngineInfo | null = null, error = '';
 try {
   const saved = JSON.parse(localStorage.getItem(key) || 'null');
   if (saved && Array.isArray(saved.entries)) {
-    for (const entry of saved.entries.slice(0, 32)) {
+    for (const entry of saved.entries.slice(0, 64)) {
       try {
         const settings = engineSettings(entry.settings);
         if (entry.id === 'builtin') builtin.settings = settings;
@@ -32,10 +37,18 @@ function publish() {
 }
 function persist() {
   try { localStorage.setItem(key, JSON.stringify({ entries, selected })); }
-  catch { error = '设置仅在本次会话生效：无法写入本地存储'; }
+  catch { error = tr('engine.sessionOnly'); }
   publish();
 }
 publish();
+subscribeLocale(() => {
+  for (const item of installedProfiles) {
+    const profile = entries.find(entry => entry.id === componentKey(item.id));
+    if (profile) profile.name = componentName(item);
+  }
+  if (info) info = { ...info, type: engineType(info.path) };
+  publish();
+});
 export const engineSnapshot = () => snapshot;
 export function subscribeEngine(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); }
 export function setEngineAnalyzing(value: boolean) { analyzing = value; publish(); }
@@ -49,16 +62,17 @@ export async function readyEngine(): Promise<Engine> {
   booting = (async () => {
     try {
       await engine.boot();
-      if (instance !== engine) { engine.quit(); throw new DOMException('引擎已切换', 'AbortError'); }
-      profile.name = engine.name;
+      if (instance !== engine) { engine.quit(); throw new DOMException(tr('engine.switched'), 'AbortError'); }
+      if (profile === builtin) builtinEngineName = engine.name;
+      else if (!isComponent(profile.path)) profile.name = engine.name;
       profile.settings = { ...engine.settings };
-      info = { name: engine.name, author: engine.author, options: engine.options, path: profile.path || '', type: profile.path ? '本机 UCI' : '内置 WASM' };
+      info = { name: engine.name, author: engine.author, options: engine.options, path: profile.path || '', type: engineType(profile.path) };
       persist(); return engine;
     } catch (e) {
       engine.quit();
       if (instance === engine) {
         // Keep discovered ranges editable when applying a setting (e.g. Hash) failed.
-        if (Object.keys(engine.options).length) info = { name: engine.name, author: engine.author, options: engine.options, path: profile.path || '', type: profile.path ? '本机 UCI' : '内置 WASM' };
+        if (Object.keys(engine.options).length) info = { name: engine.name, author: engine.author, options: engine.options, path: profile.path || '', type: engineType(profile.path) };
         instance = null;
       }
       error = e instanceof Error ? e.message : String(e); throw e;
@@ -67,25 +81,50 @@ export async function readyEngine(): Promise<Engine> {
   })();
   return booting;
 }
-function editable() { if (busy || analyzing) throw new Error('请先取消当前分析，再修改引擎'); }
+function editable() { if (busy || analyzing) throw new Error(tr('engine.cancelBeforeChange')); }
+export function syncInstalledEngines(catalog: ComponentEntry[]) {
+  const installed = catalog.filter(item => item.kind === 'stockfish' && item.installed);
+  installedProfiles = installed;
+  const profiles = installed.map(item => {
+    const id = componentKey(item.id), name = componentName(item);
+    const existing = entries.find(entry => entry.id === id);
+    // Managed profiles can have a display name persisted in a different language.
+    if (existing) return existing.name === name ? existing : { ...existing, name };
+    return { id, name, path: id, settings: { ...DEFAULT_ENGINE_SETTINGS } };
+  });
+  const next = [...entries.filter(entry => !isComponent(entry.path)), ...profiles];
+  if (next.length === entries.length && next.every((profile, i) => profile === entries[i])) return;
+  if (!next.some(entry => entry.id === selected)) {
+    editable();
+    stopEngine(); selected = builtin.id; info = null; error = '';
+  }
+  entries = next;
+  persist();
+}
 export async function selectEngine(id: string) {
   editable();
-  if (!entries.some(e => e.id === id)) throw new Error('引擎不存在');
-  stopEngine(); selected = id; info = null; error = ''; persist();
-  return readyEngine();
+  if (!entries.some(e => e.id === id)) throw new Error(tr('engine.notFound'));
+  const prior = selected;
+  stopEngine(); selected = id; info = null; error = '';
+  try { return await readyEngine(); }
+  catch (e) {
+    if (selected === id && prior !== id) {
+      stopEngine(); selected = prior; info = null; persist();
+    }
+    throw e;
+  }
 }
 export async function restartEngine() { editable(); stopEngine(); return readyEngine(); }
 export async function addEngine() {
   editable();
-  if (!globalThis.window?.__TAURI__) throw new Error('添加本机引擎请使用 PlyMotion 桌面程序');
   busy = true; publish();
   let path: string | null;
-  try { path = await window.__TAURI__!.core.invoke<string | null>('pick_engine'); }
+  try { path = await window.__TAURI__.core.invoke<string | null>('pick_engine'); }
   finally { busy = false; publish(); }
   if (!path) return;
   let profile = entries.find(e => e.path?.toLowerCase() === path.toLowerCase());
   if (!profile) {
-    if (entries.length >= 32) throw new Error('最多添加 31 个本机引擎');
+    if (entries.filter(e => !isComponent(e.path)).length >= 32) throw new Error(tr('engine.localLimit'));
     profile = { id: crypto.randomUUID(), name: path.split(/[\\/]/).at(-1)!, path, settings: { ...DEFAULT_ENGINE_SETTINGS } };
     entries = [...entries, profile];
   }

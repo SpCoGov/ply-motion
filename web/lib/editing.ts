@@ -1,41 +1,73 @@
-import type { Project, Edits, Clip, Effect, Easing, Keyframe, BoardElement, PieceKey, PieceAssetField } from './types.ts';
+import { validMoveSwitches } from './effect-switches.ts';
+import { switchRows } from './effect-batch.ts';
+import { validateRules } from './animation-presets.ts';
+import { reconcileAnimationEdits } from './animation-batch.ts';
+import { tr, localizedTable } from './i18n.ts';
+import { audioTrackIds, MUSIC, SFX } from './audio-envelope.ts';
+import type { Project, Edits, Clip, Effect, Easing, Keyframe, BoardElement, PieceKey, PieceAssetField, PathEdit, AnnotationSpan, VisualLayer } from './types.ts';
 import { validateCreation } from './creation.ts';
+import { validEasing, trackIndex, sampleTrack, easingVelocity } from './keyframes.ts';
+export { validEasing, cssEasing, ease, easingVelocity, trackIndex, sampleTrack, trackVelocity } from './keyframes.ts';
+import { layerOrder, nagKey, overlayKey, reconcileLayers, validateLayers } from './layers.ts';
+import { isNagId } from './glyphs.ts';
+import { applyAnnotations, automaticPaths, MAX_TIMELINE_MS, nagDuration, nagLeadMs, pathOwner, replacesPath, resolvePath, spanEnd, spanStart, validateAnnotations } from './annotations.ts';
+import { timeMap } from './playback.ts';
 import { same } from './value.ts';
 import { EFFECTS } from './types.ts';
 import { PIECE_KEYS, configuredAsset, audioPieceKey, validateEmbeddedAsset, MAX_EMBEDDED_DATA, cloneEdits } from './assets.ts';
 import { cameraPose, resolveCamera, validateCameraBeats } from './camera-beats.ts';
 // Saved edits contain only user changes; the generated chess facts stay intact.
-export const properties: Record<string, { label: string; unit: string; value: number; min: number; max: number; step: number }> = {
-  x: { label: '坐标 X', unit: '格', value: 0, min: -32, max: 32, step: .1 },
-  y: { label: '坐标 Y', unit: '格', value: 0, min: -32, max: 32, step: .1 },
-  scale: { label: '缩放', unit: '×', value: 1, min: .01, max: 10, step: .01 },
-  stretch: { label: '横纵拉伸', unit: '×', value: 1, min: .1, max: 10, step: .01 },
-  rotation: { label: '旋转', unit: '°', value: 0, min: -3600, max: 3600, step: 1 },
-  opacity: { label: '透明度', unit: '', value: 1, min: 0, max: 1, step: .01 },
-};
+export const properties: Record<string, { label: string; unit: string; value: number; min: number; max: number; step: number }> = localizedTable(() => ({
+  x: { label: tr('transform.x'), unit: tr('unit.square'), value: 0, min: -32, max: 32, step: .1 },
+  y: { label: tr('transform.y'), unit: tr('unit.square'), value: 0, min: -32, max: 32, step: .1 },
+  scale: { label: tr('transform.zoom'), unit: '×', value: 1, min: .01, max: 10, step: .01 },
+  stretch: { label: tr('transform.stretch'), unit: '×', value: 1, min: .1, max: 10, step: .01 },
+  rotation: { label: tr('transform.rotation'), unit: '°', value: 0, min: -3600, max: 3600, step: 1 },
+  opacity: { label: tr('transform.opacity'), unit: '', value: 1, min: 0, max: 1, step: .01 },
+}));
 export const emptyEdits = (): Edits => ({ objects: {}, clips: {}, copies: [], segments: {} });
-export const removable = (effect: string | undefined) => ['sound', 'nag', 'nag-exit', 'gift', 'hit', 'relation-square', 'relation-exit'].includes(effect ?? "");
+export const removable = (effect: string | undefined) => ['sound', 'nag', 'nag-exit', 'gift', 'hit', 'king-fall', 'relation-square', 'relation-exit'].includes(effect ?? "");
 export const copyable = (effect: string | undefined) => ['sound', 'nag', 'gift', 'hit', 'relation-square'].includes(effect ?? "");
 export const clipTimeLimit = (clip: Pick<Clip, 'moveId'>) => clip.moveId === null ? 120000000 : 60000;
-export const editable = (clip: Pick<Clip, 'durationMs' | 'hidden' | 'objectId' | 'effect'>, project?: Project) => clip.durationMs > 0 && !clip.hidden && (!project || !trackState(project, effectTrack(clip.objectId, clip.effect)).locked);
+export const editable = (clip: Pick<Clip, 'id' | 'durationMs' | 'hidden' | 'objectId' | 'effect' | 'spanControlled'>, project?: Project) => !clip.spanControlled && clip.durationMs > 0 && !clip.hidden && (!project || !trackState(project, clipTrack(project, clip)).locked);
 export const effectTrack = (id: string, effect: string) => `${id}/effect/${effect}`;
+export function clipTrack(project: Project, clip: Pick<Clip, 'id' | 'objectId' | 'effect'>) {
+  return clip.effect === 'sound' ? soundTrack(project, clip.id) : effectTrack(clip.objectId, clip.effect);
+}
+export function soundTrack(project: Project, id: string) {
+  const lane = project.edits.audio?.[id]?.trackId;
+  return lane && lane !== SFX ? lane : effectTrack(SFX, 'sound');
+}
 export const propertyTrack = (id: string, property: string) => `${id}/property/${property}`;
 export function trackParent(project: Project, id: string): string | undefined {
+  if (id === 'annotations') return 'board';
   if (id.includes('/')) return id.split('/')[0];
   const object = project.objects.find(o => o.id === id);
   return object ? `group:${object.group}` : undefined;
 }
-export function trackState(project: Project, id: string) {
+export function trackState(project: Project, id: string, inheritedOnly = false) {
   const result = { locked: false, hidden: false, muted: false };
-  for (let key: string | undefined = id; key; key = trackParent(project, key)) {
+  for (let key: string | undefined = inheritedOnly ? trackParent(project, id) : id; key; key = trackParent(project, key)) {
     const state = project.edits.trackStates?.[key];
-    result.locked ||= !!state?.locked; result.hidden ||= !!state?.hidden; result.muted ||= !!state?.muted;
+    result.locked ||= !!state?.locked;
+    // A grid can be hidden to reveal tracks underneath it.
+    if (id !== 'annotations' || key === id) result.hidden ||= !!state?.hidden;
+    result.muted ||= !!state?.muted;
+  }
+  // A badge is also editable on the piece's individual effect tracks.
+  // Its exit may be shared with a tactical gift, which should still fade out.
+  const marks = project.edits.trackStates?.annotations;
+  if (marks && (id.endsWith('/effect/nag') || id.endsWith('/effect/nag-exit'))) {
+    result.locked ||= !!marks.locked;
+    if (id.endsWith('/effect/nag')) result.hidden ||= !!marks.hidden;
   }
   return result;
 }
 
 export function pieceAssetLocked(project: Project, key: PieceKey, field: PieceAssetField) {
-  if (field !== 'icon') return trackState(project, effectTrack('audio:sfx', 'sound')).locked;
+  if (field !== 'icon') return trackState(project, effectTrack(SFX, 'sound')).locked ||
+    !!project.edits.audio && editedProject(project).clips.some(c => c.effect === 'sound' && c.params.sound === field &&
+      audioPieceKey(project, c) === key && trackState(project, soundTrack(project, c.id)).locked);
   return project.objects.some(o => o.kind === 'piece' && o.color === key[0] &&
     (o.initialType === key[1] || project.segments.some(s => s.objectId === o.id && s.promotion === key[1])) &&
     trackState(project, o.id).locked);
@@ -46,23 +78,39 @@ export function pieceAssetLocked(project: Project, key: PieceKey, field: PieceAs
 function validateMediaChanges(before: Project, after: Project) {
   if (same(before.edits.assets, after.edits.assets) && same(before.edits.pieceAssets, after.edits.pieceAssets)) return;
   const changed = (id?: string) => id && !same(before.edits.assets?.find(a => a.id === id), after.edits.assets?.find(a => a.id === id));
-  const error = '此素材用于已锁定的轨道，请先解锁。';
-  if (trackState(before, 'music').locked && changed(before.edits.music?.assetId)) throw new Error(error);
+  const error = tr('media.inLockedTrack');
+  for (const clip of [before.edits.music, ...before.edits.audioClips || []])
+    if (clip && trackState(before, clip.trackId ?? MUSIC).locked && changed(clip.assetId)) throw new Error(error);
   if (trackState(before, 'board').locked && Object.values(before.edits.boardStyle || {}).some(s => changed(s?.texture))) throw new Error(error);
-  if (before.edits.overlays?.some(o => o.locked && changed(o.assetId))) throw new Error('叠加元素已锁定，请先解锁。');
+  if (trackState(before, 'annotations').locked && Object.values(before.edits.annotations || {}).some(a =>
+    a.marks?.some(m => m.shape === 'image' && changed(m.assetId)))) throw new Error(error);
+  if (before.edits.overlays?.some(o => o.locked && changed(o.assetId))) throw new Error(tr('overlay.unlockFirst'));
   for (const key of PIECE_KEYS) for (const field of ['icon', 'move', 'capture'] as const) {
     const id = before.edits.pieceAssets?.[key]?.[field];
     if ((id !== after.edits.pieceAssets?.[key]?.[field] || changed(id)) && pieceAssetLocked(before, key, field)) throw new Error(error);
   }
 }
 
-// Enforce locks at the shared edit boundary, including inspector and keyboard edits.
+// The editor and MCP can preserve legacy annotations, but can only author palette entries.
 export function validateTrackChanges(before: Project, after: Project) {
-  if (!Object.values(before.edits.trackStates || {}).some(s => s.locked) && !before.edits.overlays?.some(o => o.locked)) return;
+  for (const [id, { nag }] of Object.entries(after.edits.annotations || {})) {
+    if (nag != null && nag !== before.edits.annotations?.[id]?.nag && !isNagId(nag))
+      throw new Error(tr('annotation.iconsOnly'));
+  }
+  const lockedRows = before.edits.visualLayers?.filter(row => row.locked) || [];
+  if (!lockedRows.length && !Object.values(before.edits.trackStates || {}).some(s => s.locked) && !before.edits.overlays?.some(o => o.locked)) return;
+  if (!same(before.edits.effectSwitches,after.edits.effectSwitches)) {
+    for (const {id,guards} of switchRows(before)) {
+      const a = before.edits.effectSwitches?.[id], b = after.edits.effectSwitches?.[id];
+      for (const [key,guard] of guards) if (guard === 'locked' &&
+        (a?.overrides?.[key] !== b?.overrides?.[key] || !!a?.generated?.includes(key) !== !!b?.generated?.includes(key)))
+        throw new Error(tr('track.unlockFirst'));
+    }
+  }
   validateMediaChanges(before, after);
   const changed = (a: unknown, b: unknown) => !same(a, b);
   const check = (id: string, a: unknown, b: unknown) => {
-    if (changed(a, b) && trackState(before, id).locked) throw new Error('此轨道已锁定，请先解锁。');
+    if (changed(a, b) && trackState(before, id).locked) throw new Error(tr('track.unlockFirst'));
   };
   for (const object of before.objects) for (const property of Object.keys(properties)) {
     const a = before.edits.objects[object.id], b = after.edits.objects[object.id];
@@ -71,11 +119,25 @@ export function validateTrackChanges(before: Project, after: Project) {
   }
   const clips = new Map([...editedProject(before).clips, ...before.edits.pending || []].map(c => [c.id, c]));
   for (const clip of clips.values()) if (clip.moveId !== null) check(effectTrack(clip.objectId, clip.effect), before.edits.beatStarts?.[clip.moveId], after.edits.beatStarts?.[clip.moveId]);
+  if (changed(before.edits.movePauses, after.edits.movePauses)) {
+    const old = timeMap(editedProject(before).segments), next = timeMap(editedProject(after).segments);
+    const indices = new Map(before.segments.map((s, i) => [s.id, i]));
+    for (const clip of clips.values()) if (clip.moveId) {
+      const i = indices.get(clip.moveId)!;
+      check(effectTrack(clip.objectId, clip.effect), old.ranges[i].start, next.ranges[i].start);
+    }
+  }
   const a = new Map(before.edits.copies.map(c => [c.id, c])), b = new Map(after.edits.copies.map(c => [c.id, c]));
+  const checkClip = (clip: Pick<Clip, 'objectId' | 'effect'>, id: string, first: unknown, next: unknown) => {
+    if (clip.effect !== 'sound') return check(effectTrack(clip.objectId, clip.effect), first, next);
+    const sound = { ...clip, id };
+    if (!id.startsWith('copy:') || a.has(id)) check(clipTrack(before, sound), first, next);
+    if (!id.startsWith('copy:') || b.has(id)) check(clipTrack(after, sound), first, next);
+  };
   for (const id of new Set([...Object.keys(before.edits.clips), ...Object.keys(after.edits.clips)])) {
     const clip = clips.get(id) || clips.get(b.get(id)?.sourceId || '');
     if (clip) {
-      check(effectTrack(clip.objectId, clip.effect), before.edits.clips[id], after.edits.clips[id]);
+      checkClip(clip, id, before.edits.clips[id], after.edits.clips[id]);
       const left = before.edits.clips[id]?.motions || {}, right = after.edits.clips[id]?.motions || {};
       for (const part of new Set([...Object.keys(left), ...Object.keys(right)])) for (const axis of Object.keys(properties)) {
         check(propertyTrack(clip.objectId, axis), left[part]?.tracks?.[axis as 'x'], right[part]?.tracks?.[axis as 'x']);
@@ -85,24 +147,105 @@ export function validateTrackChanges(before: Project, after: Project) {
   }
   for (const id of new Set([...a.keys(), ...b.keys()])) {
     const source = clips.get((a.get(id) || b.get(id))!.sourceId);
-    if (source) check(effectTrack(source.objectId, source.effect), a.get(id), b.get(id));
+    if (source) checkClip(source, id, a.get(id), b.get(id));
+  }
+  check('annotations', before.edits.visualLayers, after.edits.visualLayers);
+  check('annotations', before.edits.overlays, after.edits.overlays);
+  if (lockedRows.length) {
+    const locked = new Set(lockedRows.flatMap(row => row.keys));
+    const order = layerOrder(after);
+    const requireSame = (a: unknown, b: unknown) => {
+      if (changed(a, b)) throw new Error(tr('layer.unlockFirst'));
+    };
+    // A named/id track remains lockable even with zero keys. Visibility and
+    // height are display settings, but the contents and their order are fixed.
+    const byId = new Map(after.edits.visualLayers?.map(row => [row.id, row]));
+    for (const row of lockedRows) if (row.id) {
+      const next = byId.get(row.id);
+      requireSame(row.keys, next?.keys);
+    }
+    const prior = layerOrder(before);
+    const checked = new Set<VisualLayer>();
+    for (const row of lockedRows) for (const key of row.keys) {
+      const next = order.get(key)?.row;
+      // Beat changes can split one locked row into several displayed rows.
+      // Allow unlocking those slices without merging unrelated clips into them.
+      if (!next) throw new Error(tr('layer.unlockFirst'));
+      if (!checked.has(next)) {
+        if (next.keys.some(k => prior.get(k)?.row !== row)) throw new Error(tr('layer.unlockFirst'));
+        checked.add(next);
+      }
+    }
+    const image = (project: Project, id?: string) => id && project.edits.assets?.find(a => a.id === id);
+    for (const o of before.edits.overlays || []) if (locked.has(overlayKey(o.id))) {
+      requireSame(o, after.edits.overlays?.find(n => n.id === o.id));
+      requireSame(image(before, o.assetId), image(after, o.assetId));
+    }
+    for (const { id } of before.segments) {
+      const a = before.edits.annotations?.[id], b = after.edits.annotations?.[id];
+      if (locked.has(nagKey(id))) requireSame([a?.nag, a?.nagSpan, a?.nagSize], [b?.nag, b?.nagSpan, b?.nagSize]);
+      for (const mark of a?.marks || []) if (locked.has(id + '/' + mark.id)) {
+        requireSame(mark, b?.marks?.find(n => n.id === mark.id));
+        if (mark.shape === 'image') requireSame(image(before, mark.assetId), image(after, mark.assetId));
+      }
+    }
+    for (const clip of before.clips) if (clip.moveId && locked.has(nagKey(clip.moveId)) && (clip.effect === 'nag' || clip.effect === 'nag-exit'))
+      requireSame(before.edits.clips[clip.id], after.edits.clips[clip.id]);
   }
   check('segments', before.edits.segments, after.edits.segments);
   check('segments', before.edits.beatStarts, after.edits.beatStarts);
+  check('segments', before.edits.movePauses, after.edits.movePauses);
   check('board', before.edits.boardStyle, after.edits.boardStyle);
   check('camera', before.edits.camera, after.edits.camera);
-  check('music', before.edits.music, after.edits.music);
+  for (const id of audioTrackIds(before.edits)) {
+    if (!trackState(before, id).locked) continue;
+    const contents = (edits: Edits) => [edits.audioTracks?.find(t => t.id === id),
+      ...[edits.music, ...edits.audioClips || []].filter(c => c && (c.trackId ?? MUSIC) === id)];
+    check(id, contents(before.edits), contents(after.edits));
+  }
   check('board', before.edits.composition, after.edits.composition);
   check('board', before.edits.coordinates, after.edits.coordinates);
   for (const o of before.edits.overlays || []) if (o.locked) {
     const next = after.edits.overlays?.find(n => n.id === o.id);
-    if (!next || changed({ ...o, locked: false }, { ...next, locked: false })) throw new Error('叠加元素已锁定，请先解锁。');
+    if (!next || changed({ ...o, locked: false }, { ...next, locked: false })) throw new Error(tr('overlay.unlockFirst'));
   }
-  for (const id of new Set([...Object.keys(before.edits.audio || {}), ...Object.keys(after.edits.audio || {})])) check(effectTrack('audio:sfx', 'sound'), before.edits.audio?.[id], after.edits.audio?.[id]);
+  const audioIds = new Set([...Object.keys(before.edits.audio || {}), ...Object.keys(after.edits.audio || {}),
+    ...Object.keys(before.edits.beatSync || {}), ...Object.keys(after.edits.beatSync || {})]);
+  for (const id of audioIds) {
+    const clip = clips.get(id) || clips.get(b.get(id)?.sourceId || '');
+    if (clip) checkClip(clip, id, [before.edits.audio?.[id], before.edits.beatSync?.[id]], [after.edits.audio?.[id], after.edits.beatSync?.[id]]);
+  }
   check('beats', before.edits.beats, after.edits.beats);
-  check('audio:sfx', before.edits.beatSync, after.edits.beatSync);
-  check(effectTrack('audio:sfx', 'sound'), before.edits.beatSync, after.edits.beatSync);
   for (const segment of before.segments) {
+    const a = before.edits.annotations?.[segment.id], b = after.edits.annotations?.[segment.id];
+    if (changed(a, b)) {
+      check('board', a, b);
+      const owner = segment.objectId;
+      check('annotations', a?.marks, b?.marks);
+      for (const effect of ['nag', 'nag-exit']) check(effectTrack(owner, effect), [a?.nag, a?.nagSpan, a?.nagSize], [b?.nag, b?.nagSpan, b?.nagSize]);
+      check(effectTrack(owner, 'target'), [a?.from, a?.to, a?.nag], [b?.from, b?.to, b?.nag]);
+      if (changed(a?.paths, b?.paths)) {
+        const generated = automaticPaths(segment);
+        for (const id of new Set([...Object.keys(a?.paths || {}), ...Object.keys(b?.paths || {})])) {
+          const relation = generated.get(id), left = a?.paths?.[id], right = b?.paths?.[id];
+          if (!changed(left, right)) continue;
+          for (const effect of ['relation', 'relation-square', 'relation-exit'])
+            check(effectTrack(pathOwner(segment, relation), effect), left, right);
+          if (id === 'check') {
+            check(effectTrack(segment.after[segment.snapshot.check!], 'check'), left, right);
+            check(effectTrack(owner, 'relation-exit'), left, right);
+          }
+          // Redirecting an attack can remove one impact and add one on a different piece.
+          const impact = (p?: PathEdit) => {
+            if (p?.hidden || !p && !relation) return;
+            const path = resolvePath(segment, id, p || {}, []);
+            if (path.hit) return { target: segment.after[path.target], from: path.squares[0], at: path.hitAt, custom: replacesPath(p || {}) };
+          };
+          const oldHit = impact(left), newHit = impact(right);
+          for (const hit of [oldHit, newHit]) if (hit) check(effectTrack(hit.target, 'hit'), oldHit, newHit);
+        }
+      }
+    }
     check(segment.objectId, before.edits.segments[segment.id], after.edits.segments[segment.id]);
     check(segment.objectId, before.edits.beatStarts?.[segment.id], after.edits.beatStarts?.[segment.id]);
   }
@@ -118,18 +261,24 @@ export function editedProject(project: Project): Project {
   const originals = new Map(project.clips.map(c => [c.id, c]));
   const clips = project.clips.map(c => {
     const asset = c.effect === 'sound' && configuredAsset(project, audioPieceKey(project, c), c.params.sound!);
-    const durationMs = asset && asset.source.kind === 'embedded' ? asset.source.durationMs! : c.durationMs;
-    return { ...c, durationMs, ...(edits.beatSync?.[c.id] !== undefined ? { startMs: edits.beatSync[c.id] } : {}), ...(!pending.has(c.id) ? edits.clips[c.id] : {}), params: { ...c.params } };
+    const durationMs = asset && asset.source.kind === 'embedded' ? asset.source.durationMs! : nagDuration(c, edits);
+    if (!durationMs && (c.effect === 'nag' || c.effect === 'nag-exit')) return { ...c, params: { ...c.params } };
+    return { ...c, kind: c.kind === 'event' && durationMs ? 'clip' : c.kind, durationMs,
+      ...(edits.beatSync?.[c.id] !== undefined ? { startMs: edits.beatSync[c.id] } : {}), ...(!pending.has(c.id) ? edits.clips[c.id] : {}), params: { ...c.params } };
   });
   for (const copy of edits.copies) {
     if (pending.has(copy.sourceId)) continue;
     const source = originals.get(copy.sourceId)!;
+    if (source.effect === 'nag' && !nagDuration(source, edits)) continue;
     clips.push({ ...source, ...copy, ...edits.clips[copy.id], params: { ...source.params }, copied: true });
   }
   const byMove = new Map<string, Clip[]>(project.segments.map(s => [s.id, []]));
   for (const clip of clips) if (clip.moveId !== null) byMove.get(clip.moveId)!.push(clip);
-  const segments = project.segments.map(segment => {
+  const absoluteEnds = new Map<number, number>();
+  const spanning: { index: number; nag: Clip; exit: Clip; span: AnnotationSpan }[] = [];
+  const segments = project.segments.map((segment, index) => {
     const list = byMove.get(segment.id)!, get = (effect: Effect) => list.find(c => c.effect === effect && !c.copied);
+    const annotation = edits.annotations?.[segment.id];
     const end = (c: Clip) => c.startMs + c.durationMs;
     const land = get('land')!, oldLand = land.startMs;
     land.startMs = Math.max(...list.filter(c => c.effect === 'move').map(end));
@@ -137,8 +286,12 @@ export function editedProject(project: Project): Project {
     if (promotion) promotion.startMs = Math.max(land.startMs, edits.clips[promotion.id]?.startMs ?? promotion.startMs + land.startMs - oldLand);
     const settle = get('settle')!;
     settle.startMs = Math.max(land.startMs, settle.startMs + land.startMs - oldLand, ...list.filter(c => ['capture', 'promotion'].includes(c.effect)).map(end));
+    // Apply the same visibility rules to saved badges from the old PGN picker.
+    const legacyNag = segment.snapshot.cls && !isNagId(segment.snapshot.cls);
+    const custom = (annotation || legacyNag) ? applyAnnotations(segment, list, annotation ?? {}) : undefined;
     const nag = get('nag')!, exit = get('nag-exit')!;
-    if (nag.durationMs) exit.startMs = Math.max(exit.startMs, nag.startMs + nag.durationMs * 1.625);
+    const span = custom?.cls && nag.durationMs && !nag.hidden ? annotation?.nagSpan : undefined;
+    if (!span && nag.durationMs && !nag.hidden) exit.startMs = Math.max(exit.startMs, nag.startMs + nagLeadMs(nag.durationMs));
     for (const c of list) {
       if (c.effect === 'result') c.startMs = Math.max(c.startMs, settle.startMs);
       if (c.effect === 'winner') c.startMs = Math.max(c.startMs, get('result')!.startMs);
@@ -150,9 +303,71 @@ export function editedProject(project: Project): Project {
       if (c.params.duration !== undefined) c.params.duration = c.durationMs;
       if (c.params.piece) c.params.piece = { ...c.params.piece, start: c.startMs, duration: c.durationMs };
     }
-    const durationMs = Math.max(edits.segments[segment.id]?.durationMs ?? segment.durationMs, ...list.map(end));
-    return { ...segment, durationMs, ...(edits.beatStarts?.[segment.id] !== undefined ? { startMs: edits.beatStarts[segment.id] } : {}), snapshot: { ...segment.snapshot, nagAt: nag.startMs, pieces: list.filter(c => c.effect === 'move').map(c => c.params.piece!) } };
+    const fall = get('king-fall');
+    if (fall) {
+      const resultAt = get('result')!.startMs;
+      const reactions = list.filter(c => c.objectId === fall.objectId && (c.effect === 'check' || c.effect === 'hit') && !c.hidden);
+      const hits = custom?.events.filter(e => e.type === 'hit' && e.objectId === fall.objectId) || [];
+      fall.startMs = Math.max(resultAt, edits.clips[fall.id]?.startMs ?? resultAt, ...reactions.map(end), ...hits.map(e => e.at + e.duration!));
+    }
+    const gift = get('gift');
+    const hasGift = gift && !gift.hidden;
+    let overlayEndMs = 0;
+    const extend = (span: AnnotationSpan, local: number) => {
+      if (span.mode !== 'time') return;
+      if (span.timelineStartMs === undefined) overlayEndMs = Math.max(overlayEndMs, local + span.durationMs);
+      else absoluteEnds.set(index, Math.max(absoluteEnds.get(index) ?? 0, span.timelineStartMs + span.durationMs));
+    };
+    if (span) {
+      spanning.push({ index, nag, exit, span });
+      extend(span, nag.startMs);
+      // The tactical gift normally shares the badge's exit. Keep its own timing.
+      if (hasGift && !exit.hidden) custom!.events.push({ type: 'nag-exit', at: exit.startMs, editorDuration: exit.durationMs, objectId: exit.objectId, giftOnly: true });
+    }
+    for (const mark of annotation?.marks || []) if (!mark.hidden && mark.span) extend(mark.span, mark.startMs || 0);
+    // The stored duration of an analysed move already includes its original badge.
+    // Keep explicit edits, copies and every other visible effect as timing constraints.
+    const base = edits.segments[segment.id]?.durationMs ?? (span && segment.snapshot.cls ? 0 : segment.durationMs);
+    const blocking = list.filter(c => !c.hidden && (!span || c !== nag && (c !== exit || hasGift)));
+    const durationMs = Math.max(base, custom?.endMs || 0, ...blocking.map(end));
+    return { ...segment, durationMs, ...(overlayEndMs ? { overlayEndMs } : {}), ...(custom?.events.length ? { annotationEvents: custom.events } : {}),
+      ...(edits.beatStarts?.[segment.id] !== undefined ? { startMs: edits.beatStarts[segment.id] } : {}),
+      snapshot: { ...segment.snapshot, cls: custom ? custom.cls : segment.snapshot.cls, nagAt: nag.startMs, pieces: list.filter(c => c.effect === 'move').map(c => c.params.piece!) } };
   });
+  // Keep pauses independent of clip durations. An ordinary move can still grow
+  // after a ripple, and a sequence aligned to music retains all its overlaps.
+  if (edits.movePauses) {
+    let delay = 0, cursor = 0;
+    for (const segment of segments) {
+      delay += edits.movePauses[segment.id] ?? 0;
+      const origin = segment.startMs ?? cursor;
+      segment.startMs = origin + delay;
+      cursor = origin + segment.durationMs;
+    }
+  }
+  // Resolve step counts only after all move starts are known. These are derived
+  // clips, never written back to the project or used to push later moves.
+  if (spanning.length || absoluteEnds.size) {
+    const map = timeMap(segments);
+    for (const [index, end] of absoluteEnds) {
+      const s = segments[index];
+      s.overlayEndMs = Math.max(s.overlayEndMs ?? 0, end - map.ranges[index].start);
+    }
+    for (const { index, nag, exit, span } of spanning) {
+      if (span.mode === 'time' && span.timelineStartMs !== undefined) {
+        nag.startMs = spanStart(span, map.ranges[index].start, nag.startMs);
+        nag.spanControlled = true;
+        segments[index].snapshot.nagAt = nag.startMs;
+      }
+      const end = spanEnd(span, map, index, nag.startMs);
+      exit.spanControlled = true;
+      if (end <= nag.startMs) nag.hidden = true;
+      if (nag.hidden || !Number.isFinite(end)) { exit.hidden = true; continue; }
+      const fit = Math.min(1, (end - nag.startMs) / (nagLeadMs(nag.durationMs) + (exit.hidden ? 0 : exit.durationMs)));
+      if (fit < 1) { nag.durationMs *= fit; nag.spanControlled = true; exit.durationMs *= fit; }
+      exit.startMs = end - exit.durationMs;
+    }
+  }
   const result = { ...project, objects, clips, segments };
   cache.set(project, result); cache.set(result, result); return result;
 }
@@ -162,25 +377,107 @@ export function editedProject(project: Project): Project {
 export function applyEdit(source: Project, change: (edits: Edits) => void): Project {
   const edits = cloneEdits(source.edits);
   change(edits);
+  const retime = reconcileAnimationEdits(source, edits);
+  reconcileLayers(source.edits, edits);
   const reuse = same(edits.assets, source.edits.assets);
   if (reuse && source.edits.assets) edits.assets = source.edits.assets;
   const project = { ...source, edits };
   checkEdits(project, reuse);
   validateTrackChanges(source, project);
+  const ripple = !same(source.edits.movePauses, edits.movePauses);
+  if (retime || ripple || !same(source.edits.annotations, edits.annotations)) return followMoveTiming(source, project, ripple, retime);
   return project;
+}
+
+// Generated landing sounds live on the global clock. Shift their source times
+// without creating manual clip overrides that would disable later beat alignment.
+function followMoveTiming(before: Project, after: Project, ripple: boolean, retime: boolean) {
+  if (!ripple && after.edits.beatStarts) return after;
+  const left = editedProject(before), right = editedProject(after);
+  if (!ripple && !retime && left.segments.every((s, i) => s.durationMs === right.segments[i].durationMs)) return after;
+  const oldRanges = timeMap(left.segments).ranges, ranges = timeMap(right.segments).ranges;
+  const land = new Map(left.clips.filter(c => c.effect === 'land').map(c => [c.moveId, c.startMs]));
+  const nextLand = retime ? new Map(right.clips.filter(c => c.effect === 'land').map(c => [c.moveId, c.startMs])) : land;
+  let moved = false;
+  const clips = after.clips.map(clip => {
+    if (clip.effect !== 'sound' || after.edits.beatSync?.[clip.id] !== undefined || trackState(before, soundTrack(before, clip.id)).locked) return clip;
+    if (ripple && after.edits.trackStates?.[after.edits.audio?.[clip.id]?.trackId ?? SFX]?.sync === false) return clip;
+    // When a manual cue is reset it must still fall on the retimed move.
+    if (!ripple && after.edits.clips[clip.id]?.startMs !== undefined) return clip;
+    const index = Number(clip.id.slice(6)) - 1, segment = left.segments[index];
+    if (!segment || oldRanges[index].start === ranges[index].start && land.get(segment.id) === nextLand.get(segment.id)) return clip;
+    const at = land.get(segment.id)!;
+    if (!ripple && Math.abs(clip.startMs - (oldRanges[index].start + at)) > .0001) return clip;
+    const startMs = ripple ? clip.startMs + (ranges[index].start - oldRanges[index].start) : ranges[index].start + nextLand.get(segment.id)!;
+    if (ripple && (startMs < -1e-7 || startMs + clip.durationMs > MAX_TIMELINE_MS)) throw new Error(tr('audio.outsideTimeline'));
+    moved = true;
+    return { ...clip, startMs: Math.max(0, startMs) };
+  });
+  return moved ? { ...after, clips } : after;
 }
 
 export function validateEdits(project: Project) {
   checkEdits(project, false);
 }
 
+const fail = () => { throw new Error(tr('project.invalidEdit')); };
+function check(value: unknown): asserts value { if (!value) fail(); }
+const fields = (o: unknown, keys: string[]) => check(o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every(k => keys.includes(k)));
+const finite = (v: unknown, min: number, max: number): v is number => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+
+// Project clips and imported animation presets accept the same keyframe data.
+export function validateMotions(motions: Clip['motions'], effect: Clip['effect']) {
+  if (motions === undefined) return 0;
+  let frameCount = 0;
+  check(effect !== 'sound' && motions && typeof motions === 'object' && !Array.isArray(motions) && Object.keys(motions).length <= 32);
+  for (const [part, motion] of Object.entries(motions)) {
+    check(/^(motion-piece|pc|badge|nag-halo|nag-ring|nag-particle|move-highlight|relation-flash):[\w:-]{1,128}$/.test(part));
+    if (part.startsWith('nag-particle:')) check(['nag', 'nag-exit'].includes(effect) && /^nag-particle:(burst|dust|orbit)-(?:[0-9]|1[01])$/.test(part));
+    fields(motion, ['frames', 'easing', 'tracks']); check(validEasing(motion.easing));
+    const frames = motion.frames; check(Array.isArray(frames) && frames.length >= 2 && frames.length <= 128);
+    frameCount += frames.length;
+    let last = -1;
+    for (const frame of frames) {
+      fields(frame, ['offset', 'x', 'y', 'rotation', 'scale', 'opacity', 'easing']);
+      check(finite(frame.offset, 0, 1) && frame.offset > last && validEasing(frame.easing)); last = frame.offset;
+      for (const axis of ['x', 'y', 'rotation', 'scale', 'opacity'] as const) {
+        const p = properties[axis]; check(finite(frame[axis], axis === 'scale' ? 0 : p.min, p.max));
+      }
+    }
+    check(frames[0].offset === 0 && frames.at(-1)!.offset === 1);
+    if (motion.tracks !== undefined) {
+      fields(motion.tracks, ['x', 'y', 'scale', 'rotation', 'opacity']);
+      for (const [axis, keys] of Object.entries(motion.tracks)) {
+        check(Array.isArray(keys) && keys.length <= 128); frameCount += keys.length;
+        let last = -1; const p = properties[axis];
+        for (const key of keys) {
+          fields(key, ['time', 'value', 'easing']);
+          check(finite(key.time, 0, 1) && key.time > last && finite(key.value, axis === 'scale' ? 0 : p.min, p.max) && validEasing(key.easing)); last = key.time;
+        }
+      }
+    }
+  }
+  return frameCount;
+}
+
 function checkEdits(project: Project, reuseMedia: boolean) {
-  const fail = () => { throw new Error('工程无效：编辑数据、关键帧或缓动越界'); };
-  function check(value: unknown): asserts value { if (!value) fail(); }
-  const fields = (o: unknown, keys: string[]) => check(o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every(k => keys.includes(k)));
-  const finite = (v: unknown, min: number, max: number): v is number => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
   const edits = project.edits;
-  fields(edits, ['objects', 'clips', 'copies', 'segments', 'pending', 'trackStates', 'assets', 'pieceAssets', 'boardStyle', 'camera', 'music', 'beats', 'beatSync', 'beatOffsets', 'beatStarts', 'overlays', 'composition', 'coordinates', 'audio']);
+  fields(edits, ['objects', 'clips', 'copies', 'segments', 'movePauses', 'pending', 'trackStates', 'assets', 'library', 'audioClips', 'audioTracks', 'pieceAssets', 'boardStyle', 'camera', 'music', 'beats', 'beatSync', 'beatOffsets', 'beatStarts', 'fadePreviousPaths', 'overlays', 'composition', 'coordinates', 'audio', 'annotations', 'visualLayers', 'objectOrder', 'workArea', 'animationDefaults', 'effectDefaults', 'effectSwitches']);
+  if (!validMoveSwitches(project)) throw new Error(tr('motion.invalid'));
+  if (edits.animationDefaults !== undefined) validateRules(edits.animationDefaults);
+  check(edits.fadePreviousPaths === undefined || typeof edits.fadePreviousPaths === 'boolean');
+  if (edits.movePauses !== undefined) {
+    check(edits.movePauses && typeof edits.movePauses === 'object' && !Array.isArray(edits.movePauses));
+    const ids = new Set(project.segments.map(s => s.id));
+    for (const [id, time] of Object.entries(edits.movePauses)) check(ids.has(id) && finite(time, 0, MAX_TIMELINE_MS));
+  }
+  if (edits.workArea !== undefined) {
+    fields(edits.workArea, ['inMs', 'outMs']);
+    const { inMs, outMs } = edits.workArea;
+    check(inMs !== undefined || outMs !== undefined);
+    if (inMs !== undefined) check(finite(inMs, 0, MAX_TIMELINE_MS - 1));
+    if (outMs !== undefined) check(finite(outMs, (inMs ?? 0) + 1, MAX_TIMELINE_MS));
+  }
   for (const key of ['objects', 'clips', 'segments'] as const) check(edits[key] && typeof edits[key] === 'object' && !Array.isArray(edits[key]));
   check(Array.isArray(edits.copies) && edits.copies.length <= 10000);
   if (!reuseMedia && edits.assets !== undefined) {
@@ -189,6 +486,11 @@ function checkEdits(project: Project, reuseMedia: boolean) {
     for (const asset of edits.assets) { validateEmbeddedAsset(asset); check(!assetIds.has(asset.id)); assetIds.add(asset.id); }
     check(edits.assets.reduce((sum, a) => sum + (a.source.kind === 'embedded' ? a.source.data.length : 0), 0) <= MAX_EMBEDDED_DATA);
   }
+  if (edits.library !== undefined) {
+    check(Array.isArray(edits.library) && edits.library.length <= (edits.assets?.length ?? 0));
+    check(new Set(edits.library).size === edits.library.length && edits.library.every(id => edits.assets?.some(asset => asset.id === id)));
+  }
+  validateAnnotations(project);
   if (edits.pieceAssets !== undefined) {
     fields(edits.pieceAssets, PIECE_KEYS);
     for (const setting of Object.values(edits.pieceAssets)) {
@@ -208,16 +510,28 @@ function checkEdits(project: Project, reuseMedia: boolean) {
       if (setting?.texture !== undefined) check(edits.assets?.some(a => a.id === setting.texture && a.kind === 'image'));
     }
   }
+  if (edits.audioTracks !== undefined) {
+    check(Array.isArray(edits.audioTracks) && edits.audioTracks.length <= 64);
+    const ids = new Set<string>();
+    for (const track of edits.audioTracks) {
+      fields(track, ['id', 'name']);
+      check(typeof track.id === 'string' && /^a:[\w-]{1,80}$/.test(track.id) && !ids.has(track.id));
+      check(typeof track.name === 'string' && track.name.trim() && track.name.length <= 48);
+      ids.add(track.id);
+    }
+  }
   if (edits.trackStates !== undefined) {
     check(edits.trackStates && typeof edits.trackStates === 'object' && !Array.isArray(edits.trackStates));
-    const tracks = new Map<string, boolean>([['segments', false], ['camera', false], ['beats', false], ['music', true]]);
+    const tracks = new Map<string, boolean>([['segments', false], ['annotations', false], ['plane:board', false], ['plane:pieces', false], ['camera', false], ['beats', false], ['music', true]]);
     for (const object of project.objects) {
       const audio = object.kind === 'audio'; tracks.set(object.id, audio); tracks.set(`group:${object.group}`, audio);
       if (!audio) for (const property of Object.keys(properties)) tracks.set(propertyTrack(object.id, property), false);
       for (const effect of audio ? ['sound'] : EFFECTS) tracks.set(effectTrack(object.id, effect), audio);
     }
+    const audioIds = new Set(audioTrackIds(edits));
+    for (const id of audioIds) tracks.set(id, true);
     for (const [id, state] of Object.entries(edits.trackStates)) {
-      check(tracks.has(id)); fields(state, tracks.get(id) ? ['locked', 'muted'] : ['locked', 'hidden']);
+      check(tracks.has(id)); fields(state, tracks.get(id) ? ['locked', 'muted', ...(audioIds.has(id) ? ['solo', 'sync'] : [])] : ['locked', 'hidden']);
       check(Object.values(state).every(value => typeof value === 'boolean'));
     }
   }
@@ -243,42 +557,14 @@ function checkEdits(project: Project, reuseMedia: boolean) {
   }
   let frameCount = 0;
   for (const [id, c] of Object.entries(edits.clips)) {
-    fields(c, ['startMs', 'durationMs', 'hidden', 'easing', 'motions']);
+    fields(c, ['startMs', 'durationMs', 'hidden', 'easing', 'motions', 'animationSource']);
     const base = clips.get(id); check(base);
     if ('hidden' in c) check(typeof c.hidden === 'boolean' && (removable(base.effect) || id.startsWith('copy:')));
     if ('startMs' in c) check(finite(c.startMs, 0, clipTimeLimit(base)));
-    if ('durationMs' in c) check(base.durationMs > 0 && finite(c.durationMs, 1, 60000));
+    if ('durationMs' in c) check((base.durationMs > 0 || base.effect === 'nag' || base.effect === 'nag-exit') && finite(c.durationMs, 1, 60000));
     if ('easing' in c) check(validEasing(c.easing));
-    if (c.motions !== undefined) {
-      check(base.effect !== 'sound' && c.motions && typeof c.motions === 'object' && !Array.isArray(c.motions) && Object.keys(c.motions).length <= 32);
-      for (const [part, motion] of Object.entries(c.motions)) {
-        check(/^(motion-piece|pc|badge|nag-halo|nag-ring|nag-particle|move-highlight|relation-flash):[\w:-]{1,128}$/.test(part));
-        if (part.startsWith('nag-particle:')) check(['nag', 'nag-exit'].includes(base.effect) && /^nag-particle:(burst|dust|orbit)-(?:[0-9]|1[01])$/.test(part));
-        fields(motion, ['frames', 'easing', 'tracks']); check(validEasing(motion.easing));
-        const frames = motion.frames; check(Array.isArray(frames) && frames.length >= 2 && frames.length <= 128);
-        frameCount += frames.length;
-        let last = -1;
-        for (const frame of frames) {
-          fields(frame, ['offset', 'x', 'y', 'rotation', 'scale', 'opacity', 'easing']);
-          check(finite(frame.offset, 0, 1) && frame.offset > last && validEasing(frame.easing)); last = frame.offset;
-          for (const axis of ['x', 'y', 'rotation', 'scale', 'opacity'] as const) {
-            const p = properties[axis]; check(finite(frame[axis], axis === 'scale' ? 0 : p.min, p.max));
-          }
-        }
-        check(frames[0].offset === 0 && frames.at(-1)!.offset === 1);
-        if (motion.tracks !== undefined) {
-          fields(motion.tracks, ['x', 'y', 'scale', 'rotation', 'opacity']);
-          for (const [axis, keys] of Object.entries(motion.tracks)) {
-            check(Array.isArray(keys) && keys.length <= 128); frameCount += keys.length;
-            let last = -1; const p = properties[axis];
-            for (const key of keys) {
-              fields(key, ['time', 'value', 'easing']);
-              check(finite(key.time, 0, 1) && key.time > last && finite(key.value, axis === 'scale' ? 0 : p.min, p.max) && validEasing(key.easing)); last = key.time;
-            }
-          }
-        }
-      }
-    }
+    if ('animationSource' in c) check(base.effect !== 'sound' && (c.animationSource === 'auto' || c.animationSource === 'batch'));
+    frameCount += validateMotions(c.motions, base.effect);
   }
   for (const [id, value] of Object.entries(edits.segments)) {
     fields(value, ['durationMs']); check(project.segments.some(s => s.id === id) && finite(value.durationMs, 1, 60000));
@@ -302,54 +588,12 @@ function checkEdits(project: Project, reuseMedia: boolean) {
   check(frameCount <= 100000);
   validateCameraBeats(project);
   validateCreation(project);
+  validateLayers(project);
   check(editedProject(project).segments.every(s => s.durationMs <= 60000));
+  if (edits.movePauses) check(timeMap(editedProject(project).segments).duration <= MAX_TIMELINE_MS);
   check(editedProject(project).clips.filter(c => c.moveId === null).every(c => c.startMs + c.durationMs <= clipTimeLimit(c)));
 }
 
-export function validEasing(e: unknown): e is Easing {
-  return (e === 'linear' || e === 'hold') || Array.isArray(e) && e.length === 4 && e.every(Number.isFinite) && e[0] >= 0 && e[0] <= 1 && e[2] >= 0 && e[2] <= 1 && Math.abs(e[1]) <= 10 && Math.abs(e[3]) <= 10;
-}
-export const cssEasing = (e: Easing) => Array.isArray(e) ? `cubic-bezier(${e.join(',')})` : e === 'hold' ? 'steps(1,end)' : e;
-const bezier = (a: number, b: number, u: number) => 3 * (1-u) ** 2 * u * a + 3 * (1-u) * u * u * b + u ** 3;
-function bezierParameter(t: number, curve: number[]) {
-  if (t <= 0 || t >= 1) return Math.max(0, Math.min(1, t));
-  let lo = 0, hi = 1;
-  for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (bezier(curve[0], curve[2], mid) < t) lo = mid; else hi = mid; }
-  return (lo + hi) / 2;
-}
-/** @param {number} t @param {string | number[]} easing */
-export function ease(t: number, easing: Easing = 'linear') {
-  if (easing === 'hold') return t < 1 ? 0 : 1;
-  if (!Array.isArray(easing) || t <= 0 || t >= 1) return t;
-  return bezier(easing[1], easing[3], bezierParameter(t, easing));
-}
-export function easingVelocity(t: number, easing: Easing) {
-  if (easing === 'hold') return 0;
-  if (!Array.isArray(easing)) return 1;
-  const u = bezierParameter(t, easing), derivative = (a: number, b: number) => 3 * ((1-u) ** 2 * a + 2 * (1-u) * u * (b-a) + u * u * (1-b));
-  const dx = derivative(easing[0], easing[2]);
-  if (dx > 1e-9) return derivative(easing[1], easing[3]) / dx;
-  // A vertical time tangent has no finite derivative; sample its finite graph neighborhood.
-  const lo = Math.max(0, t - .0001), hi = Math.min(1, t + .0001);
-  return (ease(hi, easing) - ease(lo, easing)) / (hi - lo);
-}
-export function trackIndex(frames: Keyframe[], time: number) {
-  let lo = 0, hi = frames.length;
-  while (lo < hi) { const m = (lo + hi) >>> 1; if (frames[m].time <= time) lo = m + 1; else hi = m; }
-  return lo - 1;
-}
-export function sampleTrack(frames: Keyframe[] | undefined, time: number, fallback: number): number {
-  if (!frames?.length) return fallback;
-  if (time <= frames[0].time) return frames[0].value;
-  const i = trackIndex(frames, time), a = frames[i], b = frames[i + 1];
-  return b ? a.value + (b.value - a.value) * ease((time - a.time) / (b.time - a.time), a.easing) : a.value;
-}
-export function trackVelocity(frames: Keyframe[] | undefined, time: number, side: 'before' | 'after' = 'after'): number {
-  if (!frames?.length) return 0;
-  let i = trackIndex(frames, time); if (side === 'before' && frames[i]?.time === time) i--;
-  const a = frames[i], b = frames[i + 1]; if (!a || !b || a.easing === 'hold') return 0;
-  return (b.value - a.value) * 1000 / (b.time - a.time) * easingVelocity((time - a.time) / (b.time - a.time), a.easing);
-}
 // Pair the edited position segment while retaining all existing key times and values.
 export function positionEasing(tracks: Record<string, Keyframe[]>, visual: Record<string, number>, from: number, to: number, easing: Easing, link: boolean | 0 | 2 = true): Record<string, Keyframe[]> {
   let result: Record<string, Keyframe[]> = Object.fromEntries(['x', 'y'].map(axis => {
@@ -381,42 +625,81 @@ export function velocityEasing(easing: Easing, control: number, average: number,
   if (average) next[control + 1] = control === 0 ? Math.max(0, Math.min(10, velocity / average * influence)) : Math.max(-10, Math.min(1, 1 - velocity / average * influence));
   return next;
 }
-export function applyVisuals(board: BoardElement, project: Project, time: number, reduced = false, cameraView = true) {
-  const unit = board.clientWidth / 8, objects = new Map(project.objects.map(o => [o.id, o]));
+// A new scene replaces the square elements. Track visibility, coordinate placement
+// and unanimated transforms are invariant between seeks in the same scene.
+const visualCache = new WeakMap<BoardElement, ReturnType<typeof prepareVisuals>>();
+function prepareVisuals(board: BoardElement, project: Project, width: number, height: number, cameraView: boolean) {
+  const unit = width / 8, objects = new Map(project.objects.map(o => [o.id, o]));
+  const animated: ((time: number) => void)[] = [];
+  let moving = false;
   for (const badge of board.querySelectorAll<HTMLElement>('.badge:not([data-track-id])')) {
     const result = badge.classList.contains('outcome-badge');
     const owner = result ? 'board' : badge.parentElement?.querySelector<HTMLElement>('.pc')?.dataset.objectId;
     if (owner) badge.dataset.trackId = effectTrack(owner, result ? badge.classList.contains('status-win') ? 'winner' : 'result' : 'nag');
   }
+  // Surface and piece visibility are independent of scene transforms and
+  // effect tracks. Hiding the grid must reveal what's underneath it.
+  board.dataset.surfaceHidden = String(trackState(project, 'board').hidden);
+  const order = layerOrder(project);
   const highlights = [...board.querySelectorAll<HTMLElement>('.sq.hl')];
   const highlightOwner = highlights.map(square => square.querySelector<HTMLElement>('.pc')?.dataset.objectId).find(Boolean);
   for (const square of highlights) square.dataset.trackHighlightHidden = String(!!highlightOwner && trackState(project, effectTrack(highlightOwner, 'target')).hidden);
-  for (const el of [board, ...board.querySelectorAll<HTMLElement>('[data-object-id],[data-track-id]')]) {
-    const id = el === board ? 'board' : el.dataset.trackId || el.dataset.objectId;
-    if (id) el.dataset.trackHidden = String(trackState(project, id).hidden);
+  for (const el of board.querySelectorAll<HTMLElement>('[data-object-id],[data-track-id]')) {
+    const id = el.dataset.trackId || el.dataset.objectId;
+    const key = el.dataset.layerKey || (el.matches('.pc,.motion-piece') && el.dataset.objectId);
+    const placement = key && order.get(key);
+    if (id) el.dataset.trackHidden = String(trackState(project, id).hidden || !!(placement && placement.row?.hidden));
+    if (placement) el.style.zIndex = String(placement.z + Number(el.classList.contains('nag-particle-anchor')));
   }
   for (const el of [board, ...board.querySelectorAll<HTMLElement>('[data-object-id]')]) {
     const object = objects.get(el === board ? 'board' : el.dataset.objectId ?? ""); if (!object) continue;
-    const v = Object.fromEntries(Object.entries(properties).map(([key, p]) => [key, sampleTrack(trackState(project, propertyTrack(object.id, key)).hidden ? undefined : object.tracks?.[key], time, object.visual[key] ?? p.value)]));
-    // Independent CSS transforms compose outside the existing WAAPI transform.
-    el.style.translate = `${v.x * unit}px ${v.y * unit}px`;
-    el.style.rotate = `${v.rotation}deg`;
-    el.style.scale = v.stretch === 1 ? String(v.scale) : `${v.scale * v.stretch} ${v.scale / v.stretch}`;
-    el.style.filter = v.opacity === 1 ? '' : `opacity(${Math.max(0, Math.min(1, v.opacity))})${el === board ? '' : ' drop-shadow(0 2px 1px #0002)'}`;
+    const axes = Object.entries(properties).map(([key, p]) => ({
+      key, base: object.visual[key] ?? p.value,
+      keys: trackState(project, propertyTrack(object.id, key)).hidden ? undefined : object.tracks?.[key],
+    }));
+    const sample = (time: number) => {
+      const v = Object.fromEntries(axes.map(axis => [axis.key, sampleTrack(axis.keys, time, axis.base)]));
+      // Independent CSS transforms compose outside the existing WAAPI transform.
+      el.style.translate = `${v.x * unit}px ${v.y * unit}px`;
+      el.style.rotate = `${v.rotation}deg`;
+      el.style.scale = v.stretch === 1 ? String(v.scale) : `${v.scale * v.stretch} ${v.scale / v.stretch}`;
+      el.style.filter = v.opacity === 1 ? '' : `opacity(${Math.max(0, Math.min(1, v.opacity))})${el === board ? '' : ' drop-shadow(0 2px 1px #0002)'}`;
+    };
+    if (axes.some(a => a.keys?.length)) animated.push(sample);
+    else sample(0);
+    if (el === board) moving = axes.some(a => a.key !== 'opacity' && a.keys?.length);
   }
   const coordinate = project.edits.coordinates;
   for (const el of board.querySelectorAll<HTMLElement>('.coord')) {
     const square = el.parentElement!;
     el.style.visibility = project.edits.composition?.coordinates === false ? 'hidden' : '';
-    el.style.transformOrigin = coordinate ? `${board.clientWidth / 2 - square.offsetLeft - el.offsetLeft}px ${board.clientHeight / 2 - square.offsetTop - el.offsetTop}px` : '';
+    el.style.transformOrigin = coordinate ? `${width / 2 - square.offsetLeft - el.offsetLeft}px ${height / 2 - square.offsetTop - el.offsetTop}px` : '';
     el.style.transform = coordinate ? `translate(${coordinate.x * unit}px, ${coordinate.y * unit}px) rotate(${coordinate.rotation}deg) scale(${coordinate.scale})` : '';
     el.style.opacity = String(coordinate?.opacity ?? 1);
   }
   const camera = !cameraView || trackState(project, 'camera').hidden ? undefined : resolveCamera(project).camera;
-  board.dataset.cameraActive = String(!!camera && !!(camera.keys.length || camera.shakes.length));
-  const pose = cameraPose(camera, reduced ? camera?.keys.filter(k => k.time <= time).at(-1)?.time ?? 0 : time, !reduced);
-  const direction = project.output.flip ? -1 : 1;
-  board.style.transform = camera ? `scale(${pose.scale}) rotate(${-pose.rotation}deg) translate(${-pose.x * unit * direction}px,${-pose.y * unit * direction}px)` : '';
+  const cameraActive = !!camera && !!(camera.keys.length || camera.shakes.length);
+  board.dataset.cameraActive = String(cameraActive);
+  // Set for the whole project rather than per frame, so that the borders do not
+  // change their look when the camera comes to rest.
+  board.dataset.moving = String(cameraActive || moving);
+  if (!camera) board.style.transform = '';
+  return { project, first: board.firstElementChild, width, height, cameraView, camera, animated };
+}
+
+export function applyVisuals(board: BoardElement, project: Project, time: number, reduced = false, cameraView = true) {
+  let state = visualCache.get(board);
+  const width = board.clientWidth, height = board.clientHeight;
+  if (!state || state.project !== project || state.first !== board.firstElementChild || state.width !== width || state.height !== height || state.cameraView !== cameraView) {
+    state = prepareVisuals(board, project, width, height, cameraView);
+    visualCache.set(board, state);
+  }
+  for (const sample of state.animated) sample(time);
+  if (state.camera) {
+    const pose = cameraPose(state.camera, reduced ? state.camera.keys.filter(k => k.time <= time).at(-1)?.time ?? 0 : time, !reduced);
+    const direction = project.output.flip ? -1 : 1, unit = width / 8;
+    board.style.transform = `scale(${pose.scale}) rotate(${-pose.rotation}deg) translate(${-pose.x * unit * direction}px,${-pose.y * unit * direction}px)`;
+  }
 }
 
 // Store changed top-level fields by reference, never DOM or per-frame snapshots.
@@ -442,7 +725,7 @@ export function createHistory(limit = 100) {
         for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) if (!same(a[id], b[id])) command.push([['edits', category, id], a[id], b[id]]);
       }
       if (!same(before.edits.copies, after.edits.copies)) command.push([['edits', 'copies'], before.edits.copies, after.edits.copies]);
-      for (const category of ['pending', 'trackStates', 'assets', 'pieceAssets', 'boardStyle', 'camera', 'music', 'beats', 'beatSync', 'beatOffsets', 'beatStarts', 'overlays', 'composition', 'coordinates', 'audio'] as const)
+      for (const category of ['pending', 'trackStates', 'assets', 'library', 'audioClips', 'audioTracks', 'pieceAssets', 'boardStyle', 'camera', 'music', 'beats', 'beatSync', 'beatOffsets', 'beatStarts', 'fadePreviousPaths', 'movePauses', 'overlays', 'composition', 'coordinates', 'audio', 'annotations', 'visualLayers', 'objectOrder', 'workArea', 'animationDefaults', 'effectDefaults', 'effectSwitches'] as const)
         if (!same(before.edits[category], after.edits[category])) command.push([['edits', category], before.edits[category], after.edits[category]]);
       if (!command.length) return;
       past.push(command); if (past.length > limit) past.shift(); future.length = 0;

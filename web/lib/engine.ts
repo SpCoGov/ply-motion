@@ -1,3 +1,4 @@
+import { tr, localizedTable } from './i18n.ts';
 import type { EngineSource, EngineSettings, EngineNode, Evaluation, SearchOptions } from './types.ts';
 export type UciOption = { name: string; type: string; min: number | null; max: number | null; default: number | null };
 type Transport = Pick<Worker, 'terminate'> & Partial<Pick<Worker, 'postMessage' | 'onerror' | 'onmessage' | 'onmessageerror'>>;
@@ -20,12 +21,16 @@ function parseInfo(line: string, stm: string): Evaluation | null {
 
 export const DEFAULT_ENGINE_SETTINGS: EngineSettings = { threads: 1, hash: 64, depth: 12, movetime: 0, multipv: 2 };
 export const BUILTIN_ENGINE_URL = 'vendor/stockfish/stockfish-18-lite-single.ts';
+const parameterLabels = localizedTable(() => ({
+  threads: tr('engine.threads'), hash: tr('engine.hash'), depth: tr('engine.depth'),
+  movetime: tr('engine.timeLimit'), multipv: tr('engine.lines'),
+}));
 export function engineSettings(value: Partial<EngineSettings> = {}): EngineSettings {
   const s = { ...DEFAULT_ENGINE_SETTINGS, ...value };
   for (const [key, min, max] of [['threads', 1, 256], ['hash', 1, 65536], ['depth', 0, 128], ['movetime', 0, 300000], ['multipv', 1, 16]] as const) {
-    if (!Number.isInteger(s[key]) || s[key] < min || s[key] > max) throw new Error(`引擎参数 ${key} 超出范围`);
+    if (!Number.isInteger(s[key]) || s[key] < min || s[key] > max) throw new Error(tr('engine.invalidParameter', { key: parameterLabels[key] }));
   }
-  if (!s.depth && !s.movetime) throw new Error('深度和最长时间至少启用一项');
+  if (!s.depth && !s.movetime) throw new Error(tr('engine.requireLimit'));
   return s;
 }
 
@@ -48,7 +53,7 @@ export class Engine {
   generation: number;
 
   constructor(source: string | EngineSource = BUILTIN_ENGINE_URL, settings: Partial<EngineSettings> = {}) {
-    this.source = typeof source === 'string' ? { url: source, name: 'Stockfish 18 Lite' } : source;
+    this.source = typeof source === 'string' ? { url: source, name: tr('component.stockfishLite') } : source;
     this.settings = engineSettings(settings);
     this.worker = null;
     this.pending = null;
@@ -59,16 +64,16 @@ export class Engine {
     this.generation = 0;
   }
   request<T>(commands: string[], handle: (line: string) => T | undefined, timeout = 90000): Promise<T> {
-    if (!this.worker) return Promise.reject(new Error('引擎未启动'));
-    if (this.pending) return Promise.reject(new Error('引擎正在处理另一项任务'));
+    if (!this.worker) return Promise.reject(new Error(tr('engine.startRequired')));
+    if (this.pending) return Promise.reject(new Error(tr('engine.busy')));
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => this.quit(new Error('引擎响应超时，请降低分析深度后重试。')), timeout);
+      const timer = setTimeout(() => this.quit(new Error(tr('engine.timedOut'))), timeout);
       this.pending = { handle, resolve: value => { clearTimeout(timer); this.pending = null; resolve(value as T); },
         reject: error => { clearTimeout(timer); this.pending = null; reject(error); } };
       try {
         if (this.nativeId !== null) {
           const pending = this.pending;
-          window.__TAURI__!.core.invoke<string[]>('engine_exchange', { id: this.nativeId, commands }).then(lines => {
+          window.__TAURI__.core.invoke<string[]>('engine_exchange', { id: this.nativeId, commands }).then(lines => {
             for (const line of lines) { if (this.pending !== pending) break; this.receive(line); }
           }).catch(error => { if (this.pending === pending) this.quit(new Error(String(error))); });
         } else for (const command of commands) this.worker!.postMessage!(command);
@@ -96,18 +101,17 @@ export class Engine {
   async boot() {
     const generation = ++this.generation;
     if (this.source.path) {
-      if (!window.__TAURI__) throw new Error('本机 UCI 引擎需要在桌面程序中运行');
-      const id = await window.__TAURI__!.core.invoke<number>('start_engine', { path: this.source.path });
-      if (generation !== this.generation) { await window.__TAURI__!.core.invoke('stop_engine', { id }); throw new DOMException('分析已取消', 'AbortError'); }
+      const id = await window.__TAURI__.core.invoke<number>('start_engine', { path: this.source.path });
+      if (generation !== this.generation) { await window.__TAURI__.core.invoke('stop_engine', { id }); throw new DOMException(tr('review.cancelled'), 'AbortError'); }
       this.nativeId = id;
-      this.worker = { terminate: () => { void window.__TAURI__!.core.invoke('stop_engine', { id }).catch(() => {}); } };
+      this.worker = { terminate: () => { void window.__TAURI__.core.invoke('stop_engine', { id }).catch(() => {}); } };
     } else {
       // The hash gives the generated runtime a stable WASM URL in dev and packaged builds.
       this.worker = this.source.url === BUILTIN_ENGINE_URL
         ? new Worker(new URL('../vendor/stockfish/stockfish-18-lite-single.ts', import.meta.url).href + '#/vendor/stockfish/stockfish-18-lite-single.wasm')
         : new Worker(this.source.url!);
-      this.worker.onerror = () => this.quit(new Error('Stockfish 加载失败，请检查本地 WASM 文件。'));
-      this.worker.onmessageerror = () => this.quit(new Error('Stockfish 消息读取失败。'));
+      this.worker.onerror = () => this.quit(new Error(tr('engine.wasmLoadFailed')));
+      this.worker.onmessageerror = () => this.quit(new Error(tr('engine.readFailed')));
       this.worker.onmessage = ({ data }) => {
         const line = typeof data === 'string' ? data : data?.data;
         this.receive(line);
@@ -135,7 +139,7 @@ export class Engine {
   }
   analyse(fen: string, { depth = this.settings.depth, movetime = this.settings.movetime, multipv = this.settings.multipv, startFen = fen, moves = [], searchmoves = [] }: SearchOptions = {}): Promise<EngineNode> {
     engineSettings({ ...this.settings, depth, movetime, multipv });
-    if (!Array.isArray(searchmoves) || !searchmoves.every(move => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move))) throw new Error('无效的限定着法');
+    if (!Array.isArray(searchmoves) || !searchmoves.every(move => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move))) throw new Error(tr('engine.invalidMoves'));
     multipv = this.bounded('MultiPV', multipv);
     const stm = fen.split(' ')[1];
     let lines: Record<number, Evaluation> = {}, round = 0, complete: Record<number, Evaluation> | null = null;
@@ -164,7 +168,7 @@ export class Engine {
       }
     }, movetime ? Math.max(20000, movetime + 15000) : 300000);
   }
-  quit(error: Error = new DOMException('分析已取消', 'AbortError')) {
+  quit(error: Error = new DOMException(tr('review.cancelled'), 'AbortError')) {
     this.generation++;
     this.worker?.terminate();
     this.worker = null;

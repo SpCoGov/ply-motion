@@ -1,0 +1,15 @@
+.shortcut-dialog { width:min(760px,94vw); padding:20px; }
+.shortcut-dialog form { display:grid; gap:14px; grid-template-rows:auto auto minmax(0,1fr) auto; height:min(650px,80vh); }
+.shortcut-dialog input[type=search] { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:4px; padding:8px 10px; }
+.shortcut-list { overflow:auto; border:1px solid var(--border); border-radius:4px; background:var(--bg); }
+.shortcut-line { display:grid; grid-template-columns:30% 1fr 24%; align-items:center; min-height:39px; gap:5px; padding:5px 12px; font-size:12px; border-bottom:1px solid var(--border); }
+.shortcut-line small { display:inline-block; width:44px; color:var(--muted); font-size:11px; }
+.shortcut-line:focus-within { background:var(--header); }
+.shortcut-head { position:sticky; top:0; z-index:1; min-height:32px; background:var(--control); color:var(--muted); font-size:11px; }
+.shortcut-keys,.shortcut-keys>span,.shortcut-footer { display:flex; align-items:center; }
+.shortcut-keys { gap:4px; flex-wrap:wrap; }
+.shortcut-default { color:var(--muted); overflow-wrap:anywhere; }
+.shortcut-list p { text-align:center; }
+.shortcut-footer { justify-content:space-between; gap:12px; font-size:12px; color:var(--muted); }
+.shortcut-footer [data-error=true] { color:#ffaaa0; }
+.shortcut-footer .dialog-actions { margin:0; flex-shrink:0; }

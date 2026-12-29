@@ -1,25 +1,32 @@
-import type { Move, Game, Outcome, VideoSettings, AnimationPlan, TimelineDriver, BoardElement, Project, Scene, SoundCue } from './types.ts';
+import { boardGrid, gridFills, paintNode, paintTransform } from './board-paint.ts';
+import { tr } from './i18n.ts';
+import type { Move, Game, Outcome, VideoSettings, AnimationPlan, TimelineDriver, BoardElement, Project, Scene, SoundCue, NagId } from './types.ts';
 export type VideoSchedule = ReturnType<typeof videoSchedule>;
 export type VideoExportMetrics = { fps: number; speed: number; remainingSeconds: number | null };
 import { createSequenceScene } from './animation.ts';
 import { buildAnimationPlan, timelineTime } from './animation-plan.ts';
 import { renderBoard, pieceSource } from './board.ts';
-import { glyphSvg, statusGlyph, tacticGlyph } from './glyphs.ts';
-import { CLASS_ORDER, winPct, formatEval } from './review.ts';
+import { nagImage, STATUS_NAGS } from './glyphs.ts';
+import { winPct, formatEval } from './review.ts';
 import { timeMap, locateTime, frameTime } from './playback.ts';
+import { layerRecorder, premiereAudio, type Detail } from './premiere-layers.ts';
+import { premiereTimeline } from './premiere.ts';
+import { exportSpan } from './work-area.ts';
 import { editedProject, applyVisuals } from './editing.ts';
 import { projectGame, projectPlans, projectSounds, projectTimeMap } from './project.ts';
 import { soundBuffers, scheduleSounds } from './audio.ts';
-import { COMPOSITION, paintOverlays, OVERLAY_FONT } from './creation.ts';
-import type { Composition } from './types.ts';
-import { boardSquareStyle, cloneEdits } from './assets.ts';
+import { COMPOSITION, activeOverlays, frameOverlays, measureOverlay, type FrameSize, type OverlayLayout } from './creation.ts';
+import { OVERLAY_FONT, canvasFont, formattedRanges } from './text-format.ts';
+import type { Composition, Overlay } from './types.ts';
+import { boardSquareStyle, cloneEdits, usedMediaIds } from './assets.ts';
+import { previewBoardColors, previewText, type ColorPreview } from './color-preview.ts';
 import { exportDurationError, videoSettings } from './video-settings.ts';
 export { videoSettings } from './video-settings.ts';
 
 export function videoSchedule(moves: Move[], outcome: Outcome | null, settings: VideoSettings, plans: AnimationPlan[] | null = null, audio: SoundCue[] = [], endMs = 0) {
-  if (!moves.length) throw new Error('棋谱没有可导出的着法。');
+  if (!moves.length) throw new Error(tr('video.noMoves'));
   if (settings.showEvaluation && moves.some(move => !Number.isFinite(move.cpWhite)))
-    throw new Error('显示引擎评分前，请先在「棋局」面板完成分析。');
+    throw new Error(tr('video.analyzeFirst'));
   const resolved = plans || moves.map((move, i) => buildAnimationPlan(move, { outcome: i === moves.length - 1 ? outcome : null }));
   const { ranges, duration } = timeMap(resolved, settings.speed, Math.max(endMs, ...audio.map(c => c.at + c.durationMs)));
   const clips = moves.map((move, i) => {
@@ -77,41 +84,62 @@ export function frameTimeline(fps: number, clock: { frame: number; elapsed: numb
   };
 }
 
-export function pcmWave(samples: Float32Array | number[], sampleRate = 48000) {
-  const bytes = new Uint8Array(44 + samples.length * 2), view = new DataView(bytes.buffer);
+export function pcmWave(samples: Float32Array | number[], sampleRate = 48000, right?: Float32Array) {
+  if (right && right.length !== samples.length) throw new Error(tr('video.channelMismatch'));
+  const channels = right ? 2 : 1, stride = 2 * channels;
+  const bytes = new Uint8Array(44 + samples.length * stride), view = new DataView(bytes.buffer);
   const tag = (at: number, text: string) => [...text].forEach((ch, i) => view.setUint8(at + i, ch.charCodeAt(0)));
   tag(0, 'RIFF'); view.setUint32(4, bytes.length - 8, true); tag(8, 'WAVE'); tag(12, 'fmt ');
-  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true); view.setUint16(34, 16, true); tag(36, 'data'); view.setUint32(40, samples.length * 2, true);
-  samples.forEach((sample, i) => { const n = Math.max(-1, Math.min(1, sample)); view.setInt16(44 + i * 2, Math.round(n * (n < 0 ? 32768 : 32767)), true); });
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * stride, true);
+  view.setUint16(32, stride, true); view.setUint16(34, 16, true); tag(36, 'data'); view.setUint32(40, samples.length * stride, true);
+  const pcm = (v: number) => Math.round(Math.min(1, Math.max(-1, v)) * (v < 0 ? 32768 : 32767));
+  for (let i = 0, index = 44; i < samples.length; i++, index += stride) {
+    view.setInt16(index, pcm(samples[i]), true);
+    if (right) view.setInt16(index + 2, pcm(right[i]), true);
+  }
   return bytes;
 }
 
-async function soundtrack(schedule: VideoSchedule, settings: VideoSettings, chesscom: boolean, signal: AbortSignal, project: Project) {
-  // ponytail: whole-clip audio is capped at ten minutes; mix chunks for longer exports.
-  const ctx = new OfflineAudioContext(1, Math.ceil(schedule.frames * 48000 / settings.fps), 48000);
-  const buffers = await soundBuffers(ctx, chesscom, signal, project);
-  scheduleSounds(ctx, projectSounds(project), 0, ctx.length / ctx.sampleRate * 1000 * settings.speed, buffers, settings.speed);
+async function soundtrack(schedule: Pick<ReturnType<typeof exportSpan>, 'start' | 'end' | 'frames'>, settings: VideoSettings,
+  signal: AbortSignal, cues: SoundCue[], buffers: Awaited<ReturnType<typeof soundBuffers>>, forceStereo = false) {
+  // Keep the compact mono export for the built-in move cues and silent ranges.
+  const stereo = forceStereo || cues.some(c => !c.muted && c.assetId && c.at < schedule.end && c.at + c.durationMs > schedule.start &&
+    (buffers[c.assetId]?.numberOfChannels ?? 1) > 1);
+  const ctx = new OfflineAudioContext(stereo ? 2 : 1, Math.ceil(schedule.frames * 48000 / settings.fps), 48000);
+  scheduleSounds(ctx, cues, schedule.start, schedule.end, buffers, settings.speed);
   const rendered = await ctx.startRendering(); signal?.throwIfAborted();
-  return pcmWave(rendered.getChannelData(0));
+  return pcmWave(rendered.getChannelData(0), 48000, stereo ? rendered.getChannelData(1) : undefined);
 }
+
+// Follow the UI language for generated captions. Keep authored text in its project font.
+let captionFamily: string;
+const captionFont = () => captionFamily ??= getComputedStyle(document.body).fontFamily;
 
 async function loadImages(chesscom: boolean, signal: AbortSignal, project: Project) {
   const sources = new Set<string>();
   for (const side of ['w', 'b']) for (const piece of 'pnbrqk') sources.add(pieceSource(piece, side, chesscom, project));
   for (const tone of ['light', 'dark'] as const) { const texture = boardSquareStyle(project, tone).texture; if (texture) sources.add(texture); }
-  for (const asset of project.edits.assets || []) if (asset.kind === 'image' && asset.source.kind === 'embedded') sources.add(asset.source.data);
-  const icons = [...CLASS_ORDER.map(glyphSvg), tacticGlyph('free_piece'),
-    ...['win', 'loss', 'draw'].flatMap(icon => ['w', 'b'].map(side => statusGlyph(icon, side)))];
-  icons.forEach(html => { const src = html.match(/src="([^"]+)"/)?.[1]; if (src) sources.add(src); });
+  const used = usedMediaIds(project.edits);
+  for (const asset of project.edits.assets || []) if (used.has(asset.id) && asset.kind === 'image' && asset.source.kind === 'embedded') sources.add(asset.source.data);
+  const includeIcon = (id: NagId) => {
+    const src = nagImage(id);
+    if (src) sources.add(src);
+  };
+  for (const plan of projectPlans(project)) if (plan.cls) includeIcon(plan.cls);
+  includeIcon('gift');
+  for (const icon of ['win', 'loss', 'draw'] as const) includeIcon(STATUS_NAGS[icon]);
   const images = new Map<string, HTMLImageElement>();
   await Promise.all([...sources].map(async src => {
     const image = new Image(); image.src = src;
-    await image.decode().catch(() => { throw new Error(`无法加载视频所需的图片：${src.startsWith('data:') ? '自定义图片素材' : src}`); });
+    await image.decode().catch(() => { throw new Error(tr('video.imageFailed', { source: src.startsWith('data:') ? tr('media.customImage') : src })); });
     signal?.throwIfAborted(); images.set(image.src, image);
   }));
-  await document.fonts.load(`600 40px ${OVERLAY_FONT}`);
+  const fonts = new Set([`600 40px ${OVERLAY_FONT}`, `600 40px ${captionFont()}`]);
+  for (const o of project.edits.overlays || []) if (o.kind === 'text') {
+    for (const { style } of formattedRanges(o)) fonts.add(canvasFont(style, 40));
+  }
+  await Promise.all([...fonts].map(font => document.fonts.load(font)));
   await document.fonts.ready;
   return images;
 }
@@ -119,21 +147,10 @@ async function loadImages(chesscom: boolean, signal: AbortSignal, project: Proje
 // Paint only the board primitives already produced by the live renderer. WAAPI
 // computes transforms/easing; this does not maintain a second animation model.
 const boardLayers = new WeakMap<CanvasRenderingContext2D, HTMLCanvasElement>();
-function paintTransform(ctx: CanvasRenderingContext2D, s: CSSStyleDeclaration, width: number, height: number) {
-  const active = (value: string) => value && value !== 'none';
-  if (![s.translate, s.rotate, s.scale, s.transform].some(active)) return;
-  const origin = s.transformOrigin.split(' ').map(parseFloat);
-  const length = (value: string | undefined, size: number) => value ? parseFloat(value) * (value.endsWith('%') ? size / 100 : 1) : 0;
-  const translation = active(s.translate) ? s.translate.split(' ') : [];
-  // CSS individual transforms compose before the animated transform, around the same origin.
-  ctx.translate(length(translation[0], width), length(translation[1], height));
-  ctx.translate(origin[0], origin[1]);
-  if (active(s.rotate)) ctx.rotate(parseFloat(s.rotate) * Math.PI / 180);
-  if (active(s.scale)) { const [x, y = x] = s.scale.split(' ').map(Number); ctx.scale(x, y); }
-  if (active(s.transform)) { const m = new DOMMatrix(s.transform); ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f); }
-  ctx.translate(-origin[0], -origin[1]);
-}
-export function paintBoard(ctx: CanvasRenderingContext2D, board: BoardElement, images: Map<string, HTMLImageElement>) {
+
+type FrameLayers = Pick<NonNullable<ReturnType<typeof frameOverlays>>, 'z' | 'paintBefore'>;
+export function paintBoard(ctx: CanvasRenderingContext2D, board: BoardElement, images: Map<string, HTMLImageElement>,
+  position?: () => void, screen?: FrameLayers) {
   const style = (el: HTMLElement) => getComputedStyle(el);
   const root = style(board);
   if (root.display === 'none' || root.visibility === 'hidden' || Number(root.opacity) === 0) return;
@@ -147,109 +164,171 @@ export function paintBoard(ctx: CanvasRenderingContext2D, board: BoardElement, i
       layer.width = output.canvas.width; layer.height = output.canvas.height;
     }
     const target = layer.getContext('2d');
-    if (!target) throw new Error('无法创建棋盘合成画布。');
-    target.setTransform(1, 0, 0, 1, 0, 0); target.clearRect(0, 0, layer.width, layer.height);
-    target.setTransform(output.getTransform()); target.globalAlpha = 1; target.filter = 'none';
+    if (!target) throw new Error(tr('video.compositeCanvas'));
     ctx = target;
   }
-  ctx.save(); paintTransform(ctx, root, board.clientWidth, board.clientHeight);
+  const beginPass = () => {
+    output.save();
+    position?.();
+    if (layer) {
+      ctx.resetTransform(); ctx.clearRect(0, 0, layer.width, layer.height);
+      ctx.setTransform(output.getTransform()); ctx.globalAlpha = 1; ctx.filter = 'none';
+    }
+    ctx.save(); paintTransform(ctx, root, board.clientWidth, board.clientHeight);
+  };
+  const finishPass = () => {
+    ctx.restore();
+    if (layer) {
+      output.resetTransform();
+      output.globalAlpha *= Number(root.opacity); output.filter = root.filter || 'none';
+      output.drawImage(layer, 0, 0);
+    }
+    output.restore();
+  };
+  beginPass();
   try {
-  const paint = (el: HTMLElement, x = el.offsetLeft, y = el.offsetTop) => {
-    const s = style(el), w = parseFloat(s.width), h = parseFloat(s.height);
-    if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return;
-    ctx.save(); ctx.translate(x, y); ctx.globalAlpha *= Number(s.opacity);
-    paintTransform(ctx, s, w, h);
-    if (el.classList.contains('nag-particle')) {
-      ctx.fillStyle = s.backgroundColor; ctx.shadowColor = s.color; ctx.shadowBlur = parseFloat(s.fontSize) * .07;
-      ctx.beginPath(); ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); ctx.fill();
-    } else if (el.classList.contains('nag-halo')) {
-      const glow = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.hypot(w, h) * .35);
-      glow.addColorStop(0, s.color); glow.addColorStop(1, 'transparent'); ctx.fillStyle = glow; ctx.fillRect(0, 0, w, h);
-    } else if (el.classList.contains('nag-ring')) {
-      ctx.strokeStyle = s.borderTopColor; ctx.lineWidth = parseFloat(s.borderTopWidth);
-      ctx.shadowColor = s.color; ctx.shadowBlur = 5;
-      ctx.beginPath(); ctx.ellipse(w / 2, h / 2, (w - ctx.lineWidth) / 2, (h - ctx.lineWidth) / 2, 0, 0, Math.PI * 2); ctx.stroke();
-    } else {
-      if (s.backgroundColor !== 'rgba(0, 0, 0, 0)') { ctx.fillStyle = s.backgroundColor; ctx.fillRect(0, 0, w, h); }
-      if (el.tagName === 'IMG') {
-        const image = images.get((el as HTMLImageElement).src);
-        if (!image) throw new Error(`视频图片未加载：${(el as HTMLImageElement).src}`);
-        ctx.filter = s.filter;
-        const scale = Math.min(w / image.naturalWidth, h / image.naturalHeight);
-        const iw = image.naturalWidth * scale, ih = image.naturalHeight * scale;
-        ctx.drawImage(image, (w - iw) / 2, (h - ih) / 2, iw, ih); ctx.filter = 'none';
-      } else if (el.classList.contains('coord')) {
-        ctx.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`; ctx.fillStyle = s.color; ctx.textBaseline = 'top'; ctx.fillText(el.textContent ?? "", 0, 0);
+  const paint = (ctx: CanvasRenderingContext2D, el: HTMLElement, x: number, y: number) => paintNode(images, ctx, el, x, y);
+  // Read each stacking order once. Re-querying computed styles inside the sort
+  // is particularly expensive when a sequence retains many annotations.
+  const layers: { el: HTMLElement; x: number; y: number; z: number }[] = [];
+  const addLayer = (el: HTMLElement, x = 0, y = 0) => {
+    layers.push({ el, x: x + el.offsetLeft, y: y + el.offsetTop, z: Number(style(el).zIndex) || 0 });
+  };
+  const overlays = boardGrid(board, ctx, images, board.dataset.moving === 'true');
+  for (const el of [...board.children] as HTMLElement[]) {
+    if (el.classList.contains('board-overlay')) continue;
+    if (!el.classList.contains('sq')) { addLayer(el); continue; }
+    const x = el.offsetLeft, y = el.offsetTop;
+    const highlight = el.classList.contains('hl') && getComputedStyle(el, '::after');
+    if (highlight && highlight.display !== 'none') {
+      const grid = overlays.begin();
+      grid.save(); grid.globalAlpha = Number(highlight.opacity); grid.fillStyle = highlight.backgroundColor;
+      grid.fillRect(x, y, el.offsetWidth, el.offsetHeight); grid.restore();
+    }
+    for (const child of [...el.children] as HTMLElement[]) addLayer(child, x, y);
+  }
+  layers.sort((a, b) => a.z - b.z);
+  // The grid is prepared above, but only composited after all underlays.
+  // Camera-space marks follow the board. Frame images and text stay outside
+  // its transform and clip, including the part that extends past the board.
+  const screenBefore = (z: number) => {
+    if (!screen || screen.z >= z) return;
+    if (z > 0) overlays.flush();
+    finishPass();
+    try { screen.paintBefore(z); } finally { beginPass(); }
+  };
+  let next = 0;
+  while (next < layers.length && layers[next].z < 0) {
+    const { el, x, y, z } = layers[next++];
+    screenBefore(z);
+    paint(ctx, el, x, y);
+  }
+  screenBefore(0);
+  for (; next < layers.length; next++) {
+    const { el, x, y, z } = layers[next];
+    screenBefore(z);
+    if (el.matches(gridFills)) {
+      const s = style(el);
+      if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) continue;
+      if ([s.translate, s.rotate, s.scale, s.transform].every(v => !v || v === 'none')) {
+        paint(overlays.begin(), el, x, y);
+        continue;
       }
     }
-    ([...el.children] as HTMLElement[]).sort((a, b) => (Number(style(a).zIndex) || 0) - (Number(style(b).zIndex) || 0)).forEach(child => paint(child));
-    ctx.restore();
-  };
-  const layers: { el: HTMLElement; x: number; y: number }[] = [];
-  for (const el of [...board.children] as HTMLElement[]) {
-    if (!el.classList.contains('sq')) { layers.push({ el, x: el.offsetLeft, y: el.offsetTop }); continue; }
-    const s = style(el), x = el.offsetLeft, y = el.offsetTop;
-    ctx.fillStyle = s.backgroundColor; ctx.fillRect(x, y, el.offsetWidth, el.offsetHeight);
-    const texture = s.backgroundImage?.match(/^url\("(.+)"\)$/)?.[1];
-    if (texture) {
-      const image = images.get(texture); if (!image) throw new Error('棋盘纹理未加载。');
-      const w = el.offsetWidth, h = el.offsetHeight, scale = Math.max(w / image.naturalWidth, h / image.naturalHeight);
-      const sw = w / scale, sh = h / scale;
-      ctx.drawImage(image, (image.naturalWidth - sw) / 2, (image.naturalHeight - sh) / 2, sw, sh, x, y, w, h);
-    }
-    const highlight = getComputedStyle(el, '::after');
-    if (el.classList.contains('hl') && highlight.display !== 'none') {
-      ctx.save(); ctx.globalAlpha = Number(highlight.opacity); ctx.fillStyle = highlight.backgroundColor;
-      ctx.fillRect(x, y, el.offsetWidth, el.offsetHeight); ctx.restore();
-    }
-    for (const child of [...el.children] as HTMLElement[]) layers.push({ el: child, x: x + child.offsetLeft, y: y + child.offsetTop });
+    overlays.flush();
+    paint(ctx, el, x, y);
   }
-  layers.sort((a, b) => (Number(style(a.el).zIndex) || 0) - (Number(style(b.el).zIndex) || 0));
-  layers.forEach(({ el, x, y }) => paint(el, x, y));
-  } finally { ctx.restore(); }
-  if (layer) {
-    // Filter the composed board once, preserving overlapping pieces and overflow at video bounds.
-    output.save(); output.setTransform(1, 0, 0, 1, 0, 0);
-    output.globalAlpha *= Number(root.opacity); output.filter = root.filter || 'none';
-    output.drawImage(layer, 0, 0); output.restore();
-  }
+  overlays.flush();
+  } finally { finishPass(); }
 }
 
-export function paintVideoFrame(ctx: CanvasRenderingContext2D, board: BoardElement, images: Map<string, HTMLImageElement>, game: Game, move: Move | null, settings: Pick<VideoSettings, 'width' | 'height'> & Partial<Pick<VideoSettings, 'showNames' | 'showMove' | 'showEvaluation'>>, flip: boolean, evaluation: ReturnType<typeof videoEvaluation> | null = null, composition: Composition = COMPOSITION) {
-  const { width, height } = settings, size = Math.min(width, height) * .84 * composition.scale;
+export function paintVideoFrame(ctx: CanvasRenderingContext2D, board: BoardElement, images: Map<string, HTMLImageElement>, game: Game, move: Move | null, settings: Pick<VideoSettings, 'width' | 'height'> & Partial<Pick<VideoSettings, 'showNames' | 'showMove' | 'showEvaluation'>>, flip: boolean, evaluation: ReturnType<typeof videoEvaluation> | null = null, composition: Composition = COMPOSITION, screen?: FrameLayers) {
+  const { width, height } = settings, baseSize = Math.min(width, height) * .84, size = baseSize * composition.scale;
   const barWidth = Math.max(20, size * .045), gap = size * .02;
   const x = (width - size + (settings.showEvaluation ? gap + barWidth : 0)) / 2 + composition.x * width / 1000, y = (height - size) / 2 + composition.y * height / 1000;
   ctx.fillStyle = composition.background; ctx.fillRect(0, 0, width, height);
-  ctx.save(); ctx.translate(x + size / 2, y + size / 2); ctx.rotate(composition.rotation * Math.PI / 180); ctx.translate(-size / 2, -size / 2); ctx.scale(size / 640, size / 640);
-  if (board.dataset.cameraActive === 'true') { ctx.beginPath(); ctx.rect(0, 0, 640, 640); ctx.clip(); }
-  paintBoard(ctx, board, images); ctx.restore();
+  paintBoard(ctx, board, images, () => {
+    ctx.translate(x + size / 2, y + size / 2); ctx.rotate(composition.rotation * Math.PI / 180);
+    ctx.translate(-size / 2, -size / 2); ctx.scale(size / 640, size / 640);
+    if (board.dataset.cameraActive === 'true') { ctx.beginPath(); ctx.rect(0, 0, 640, 640); ctx.clip(); }
+  }, screen);
   const fontSize = Math.max(12, Math.round(Math.min(width, height) * .02));
-  ctx.font = `600 ${fontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`; ctx.fillStyle = '#e9efeb'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  // Keep the minimum-size text centered in the available margin on small canvases.
+  const labelOffset = Math.min(fontSize * 1.7, (height - baseSize) / 4);
+  const topLabel = y - labelOffset, bottomLabel = y + size + labelOffset;
+  ctx.font = `600 ${fontSize}px ${captionFont()}`; ctx.fillStyle = '#e9efeb'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   if (settings.showNames !== false) {
-    ctx.fillText(game.headers[flip ? 'White' : 'Black'] || (flip ? 'White' : 'Black'), x, y - fontSize * 1.7, size);
-    ctx.fillText(game.headers[flip ? 'Black' : 'White'] || (flip ? 'Black' : 'White'), x, y + size + fontSize * 1.7, size * (settings.showMove === false ? 1 : .55));
+    ctx.fillText(game.headers[flip ? 'White' : 'Black'] || tr(flip ? 'chess.white' : 'chess.black'), x, topLabel, size);
+    ctx.fillText(game.headers[flip ? 'Black' : 'White'] || tr(flip ? 'chess.black' : 'chess.white'), x, bottomLabel, size * (settings.showMove === false ? 1 : .55));
   }
   if (settings.showMove !== false) {
     const label = move ? `${move.moveNo}${move.color === 'w' ? '.' : '...'} ${move.san}` : '';
-    ctx.textAlign = 'right'; ctx.fillStyle = '#b9e583'; ctx.fillText(label, x + size, y + size + fontSize * 1.7, size * .4);
+    ctx.textAlign = 'right'; ctx.fillStyle = '#b9e583'; ctx.fillText(label, x + size, bottomLabel, size * .4);
   }
   if (settings.showEvaluation) {
     const barX = x - gap - barWidth, white = evaluation?.white ?? .5;
     ctx.fillStyle = '#3a3835'; ctx.fillRect(barX, y, barWidth, size);
     ctx.fillStyle = '#f8f8f8'; ctx.fillRect(barX, y + (flip ? 0 : size * (1 - white)), barWidth, size * white);
     const whiteAhead = white >= .5, labelTop = whiteAhead ? flip : !flip, scoreFont = Math.max(8, Math.round(barWidth * .38));
-    ctx.font = `700 ${scoreFont}px "Segoe UI", "Microsoft YaHei", sans-serif`; ctx.textAlign = 'center';
+    ctx.font = `700 ${scoreFont}px ${captionFont()}`; ctx.textAlign = 'center';
     ctx.fillStyle = whiteAhead ? '#262522' : '#f8f8f8';
     ctx.fillText(evaluation?.label ?? '—', barX + barWidth / 2, labelTop ? y + scoreFont : y + size - scoreFont, barWidth - 2);
   }
   ctx.textAlign = 'left';
+  screen?.paintBefore(Infinity);
+}
+
+export function overlayPicker(canvas: FrameSize, active: () => { o: Overlay; z: number }[] | undefined,
+  measure: (o: Overlay) => OverlayLayout, paint: (target: CanvasRenderingContext2D, layers: FrameLayers) => void) {
+  let sample: CanvasRenderingContext2D | null = null;
+  return (x: number, y: number) => {
+    const items = active();
+    if (!items?.length || x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return null;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const { o, z } = items[i], box = measure(o);
+      if (!box.contains(x, y)) continue;
+      if (!sample) {
+        const pixel = document.createElement('canvas');
+        pixel.width = pixel.height = 1;
+        sample = pixel.getContext('2d', { willReadFrequently: true });
+        if (!sample) return null;
+      }
+      if (o.kind === 'image' && !box.contains(x, y, sample)) continue;
+      // Replay just the pointer's pixel. Clear at the candidate's layer so
+      // the remaining alpha measures coverage by the board, pieces and marks
+      // in front of it, including their camera transforms and clipping.
+      const probe = sample;
+      probe.save();
+      try {
+        probe.translate(-Math.floor(x), -Math.floor(y));
+        let pending = true;
+        const layers: FrameLayers = {
+          get z() { return pending ? z : Infinity; },
+          paintBefore(limit) {
+            if (!pending || z >= limit) return;
+            pending = false;
+            probe.save(); probe.resetTransform(); probe.clearRect(0, 0, 1, 1); probe.restore();
+          },
+        };
+        paint(probe, layers);
+        layers.paintBefore(Infinity);
+        return probe.getImageData(0, 0, 1, 1).data[3] === 255 ? null : o;
+      } finally { probe.restore(); }
+    }
+    return null;
+  };
 }
 
 // The export dialog and encoder sample the same scene and finished-video layout.
-export async function createVideoRenderer(project: Project, settings: VideoSettings, chesscom: boolean, signal: AbortSignal) {
+export async function createVideoRenderer(project: Project, settings: VideoSettings, chesscom: boolean, signal: AbortSignal, mode: 'preview' | 'export' = 'preview') {
   const { edits, ...base } = project;
   const snapshot = { ...structuredClone(base), edits: cloneEdits(edits) }, effective = editedProject(snapshot);
-  const game = projectGame(snapshot), plans = projectPlans(snapshot), moves = plans.map(plan => plan.move), flip = snapshot.output.flip;
+  const source = projectGame(snapshot), plans = projectPlans(snapshot), moves = plans.map(plan => plan.move), flip = snapshot.output.flip;
+  // Keep an in-flight movie in one language. Never write generated names to the
+  // cached game shared with the editor and live previews.
+  const game = mode === 'preview' ? source : { ...source, headers: {
+    ...source.headers, White: source.headers.White || tr('chess.white'), Black: source.headers.Black || tr('chess.black'),
+  } };
   settings = videoSettings(settings);
   const schedule = videoSchedule(moves, game.outcome, settings, plans, projectSounds(snapshot), projectTimeMap(snapshot).duration);
   const first = snapshot.analysis?.review.moves[0];
@@ -258,7 +337,10 @@ export async function createVideoRenderer(project: Project, settings: VideoSetti
   const images = await loadImages(chesscom, signal, snapshot); signal.throwIfAborted();
   const board = document.createElement('div'); board.className = 'export-board'; board.setAttribute('aria-hidden', 'true'); document.body.append(board);
   const canvas = document.createElement('canvas'); canvas.width = settings.width; canvas.height = settings.height;
-  const ctx = canvas.getContext('2d', { alpha: false });
+  // Keep the same raster path for preview and export. Otherwise repeated
+  // PNG readbacks can switch the encoder canvas to software mid-animation
+  // and change antialiasing on rotated badges.
+  const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: false });
   let index = -1, scene: Scene | null = null;
   const dispose = () => { scene?.dispose(); scene = null; board.remove(); };
   const initial = () => {
@@ -269,9 +351,39 @@ export async function createVideoRenderer(project: Project, settings: VideoSetti
     }
   };
   try {
-    if (!ctx) throw new Error('无法创建视频画布。');
+    if (!ctx) throw new Error(tr('video.canvasFailed'));
     initial();
-    return { canvas, schedule, project: snapshot, dispose, render(time: number) {
+    let screen: ReturnType<typeof frameOverlays>, move: Move | null = null;
+    let evaluation: ReturnType<typeof videoEvaluation> | null = null;
+    let color: ColorPreview | undefined;
+    const paint = (target: CanvasRenderingContext2D, layers?: FrameLayers) =>
+      paintVideoFrame(target, board, images, game, move, settings, flip, evaluation, color?.kind === 'background'
+        ? { ...snapshot.edits.composition ?? COMPOSITION, background: color.color } : snapshot.edits.composition, layers);
+
+    // The scene and the list here belong to the last painted frame. Pointer
+    // events must not reconstruct them using a newer playback time.
+    const bounds = new WeakMap<Overlay, ReturnType<typeof measureOverlay>>();
+    const measure = (o: Overlay) => {
+      if (!bounds.has(o)) bounds.set(o, measureOverlay(ctx, snapshot, images, o));
+      return bounds.get(o)!;
+    };
+    const overlayBounds = (id: string) => {
+      const item = screen?.items.find(({ o }) => o.id === id);
+      return item && measure(item.o);
+    };
+    const overlayAt = overlayPicker(canvas, () => screen?.items, measure, paint);
+    let overlayTime = 0;
+    const previewOverlay = (draft?: Overlay) => {
+      screen = frameOverlays(activeOverlays(snapshot, overlayTime, draft ?? previewText(snapshot, color, overlayTime)), measure);
+      paint(ctx, screen);
+    };
+    const previewColor = (value?: ColorPreview) => {
+      previewBoardColors(board, snapshot, value, color);
+      color = value;
+      previewOverlay();
+    };
+    return { canvas, board, images, game, current: () => ({ move, evaluation, screen }), schedule, project: snapshot, dispose, measure, previewOverlay, previewColor, overlayBounds, overlayAt,
+      frameTime: () => overlayTime, render(time: number) {
       signal.throwIfAborted();
       const at = locateTime(map, time);
       const begun = at.time > map.ranges[0].start;
@@ -283,9 +395,11 @@ export async function createVideoRenderer(project: Project, settings: VideoSetti
         scene!.seek(Math.max(0, at.local * settings.speed));
       } else if (scene) initial();
       applyVisuals(board, effective, at.time * settings.speed);
-      paintVideoFrame(ctx, board, images, game, begun ? moves[at.index] : null, settings, flip,
-        settings.showEvaluation ? videoEvaluation(schedule, at.time, initialScore, settings.speed) : null, snapshot.edits.composition);
-      paintOverlays(ctx, snapshot, images, at.time * settings.speed);
+      move = begun ? moves[at.index] : null;
+      evaluation = settings.showEvaluation ? videoEvaluation(schedule, at.time, initialScore, settings.speed) : null;
+      overlayTime = at.time * settings.speed;
+      if (color) previewBoardColors(board, snapshot, color);
+      previewOverlay();
     } };
   } catch (error) { dispose(); throw error; }
 }
@@ -296,13 +410,17 @@ export function getFfmpegPath() {
 }
 export function saveFfmpegPath(path: string) { localStorage.setItem(ffmpegPathKey, path.trim()); }
 
-export async function exportVideo({ project, settings, chesscom, signal, onProgress }: { project: Project; settings: VideoSettings; chesscom: boolean; signal: AbortSignal; onProgress: (value: number, text: string, metrics?: VideoExportMetrics | null) => void }): Promise<string | null> {
-  const invoke = window.__TAURI__?.core.invoke;
-  if (!invoke) throw new Error('视频导出需要在 Tauri 桌面程序中运行。');
+export async function exportVideo({ project, settings, useRange = false, chesscom, signal, onProgress, premiere }: {
+  project: Project; settings: VideoSettings; useRange?: boolean; chesscom: boolean; signal: AbortSignal;
+  premiere?: { name: string; script: boolean; detail?: Detail; onAccepted?: () => void };
+  onProgress: (value: number, label: () => string, metrics?: VideoExportMetrics | null) => void;
+}): Promise<string | null> {
+  const invoke = window.__TAURI__.core.invoke;
   const path = getFfmpegPath() || null;
   settings = videoSettings(settings);
-  onProgress(0, '准备棋子与图标…');
-  const renderer = await createVideoRenderer(project, settings, chesscom, signal), { canvas, schedule } = renderer;
+  onProgress(0, () => tr('video.preparingPieces'));
+  const renderer = await createVideoRenderer(project, settings, chesscom, signal, 'export'), { canvas } = renderer;
+  const schedule = exportSpan(renderer.schedule, settings, useRange ? renderer.project.edits.workArea : undefined);
   const { width, height, fps, crf, bitrate, sound } = settings;
   let id: string | null = null;
   const cancel = () => { if (id) void invoke('cancel_video_export', { id }).catch(() => {}); };
@@ -311,31 +429,65 @@ export async function exportVideo({ project, settings, chesscom, signal, onProgr
     signal.throwIfAborted();
     const limit = exportDurationError(schedule.duration);
     if (limit) throw new Error(limit);
-    id = await invoke<string | null>('start_video_export', { path, settings: { width, height, fps, crf, bitrate, sound, frames: schedule.frames } });
+    const timeline = premiere === undefined ? undefined :
+      premiereTimeline(premiere.name, renderer.project, renderer.schedule, schedule, settings, premiere.script);
+    id = await invoke<string | null>('start_video_export', { path, ...(timeline && { premiere: premiere?.detail ? { ...timeline.sequence, native: true } : timeline.sequence }),
+      settings: { width, height, fps, crf, bitrate, sound: sound && !timeline, frames: schedule.frames } });
     if (!id) return null;
-    const exportId = id;
     signal.throwIfAborted();
-    if (sound) {
-      onProgress(0, '生成音乐与音效…');
-      const audio = await soundtrack(schedule, settings, chesscom, signal, renderer.project);
-      await invoke('write_video_data', audio, { headers: { 'x-export-id': id, 'x-export-kind': 'audio' } });
+    premiere?.onAccepted?.();
+    const exportId = id;
+    const writeData = (kind: string, data: ArrayBuffer | Uint8Array) => {
+      signal.throwIfAborted();
+      return invoke('write_video_data', data, { headers: { 'x-export-id': exportId, 'x-export-kind': kind } });
+    };
+    const layers = premiere?.detail && layerRecorder(renderer, settings, premiere.detail, writeData);
+    signal.throwIfAborted();
+    if (sound && (!timeline || timeline.renders.length)) {
+      onProgress(0, () => tr('video.renderingAudio'));
+      const buffers = await soundBuffers(renderer.project, signal);
+      const write = (audio: Uint8Array) => writeData('audio', audio);
+      if (timeline) {
+        for (const [index, { start, end, cue }] of timeline.renders.entries()) {
+          signal.throwIfAborted();
+          onProgress(0, () => tr('premiere.audio', { current: index + 1, total: timeline.renders.length }));
+          const from = schedule.start + frameTime(start, fps) * settings.speed;
+          const span = { start: from, end: schedule.end, frames: end - start };
+          const mix = await soundtrack(span, settings, signal, [cue], buffers, true);
+          await write(mix);
+          if (layers) {
+            const clean = cue.volumeKeys?.length || cue.fadeInMs || cue.fadeOutMs || (cue.volume ?? 1) !== 1
+              ? await soundtrack(span, settings, signal, [{ ...cue, volume: 1, volumeKeys: [], fadeInMs: 0, fadeOutMs: 0 }], buffers, true) : mix;
+            await writeData('stem/' + (index + 1), clean);
+          }
+        }
+      } else {
+        await write(await soundtrack(schedule, settings, signal, projectSounds(renderer.project), buffers));
+      }
     }
     signal.throwIfAborted();
     // Count rendering, PNG conversion and encoder backpressure, excluding setup and the save dialog.
     const started = performance.now();
-    onProgress(0, `正在导出 0 / ${schedule.frames} 帧`);
+    onProgress(0, () => tr('video.startingFrames', { total: schedule.frames }));
     const capture = async (frame: number) => {
       signal.throwIfAborted();
-      renderer.render(frameTime(frame, fps));
-      const png = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('生成视频帧失败。')), 'image/png'));
+      renderer.render(schedule.start / settings.speed + frameTime(frame, fps));
+      if (layers) await layers.capture(frame);
+      const png = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error(tr('video.frameFailed'))), 'image/png'));
       signal.throwIfAborted();
-      await invoke('write_video_data', await png.arrayBuffer(), { headers: { 'x-export-id': exportId, 'x-export-kind': 'frame' } });
+      await writeData('frame', await png.arrayBuffer());
       const metrics = exportMetrics(frame + 1, schedule.frames, performance.now() - started, fps);
-      onProgress((frame + 1) / schedule.frames, `正在导出 ${frame + 1} / ${schedule.frames} 帧`, metrics);
+      onProgress((frame + 1) / schedule.frames, () => tr('video.frames', { current: frame + 1, total: schedule.frames }), metrics);
     };
     for (let frame = 0; frame < schedule.frames; frame++) await capture(frame);
+    if (layers && timeline) {
+      const { name, beats, video: moves } = timeline.sequence;
+      const manifest = { ...layers.finish(schedule.frames), name, beats, moves,
+        audio: premiereAudio(timeline, schedule.start, settings) };
+      await writeData('manifest', new TextEncoder().encode(JSON.stringify(manifest)));
+    }
     const metrics = exportMetrics(schedule.frames, schedule.frames, performance.now() - started, fps);
-    signal.throwIfAborted(); onProgress(1, '正在封装 MP4…', metrics ? { ...metrics, remainingSeconds: null } : null);
+    signal.throwIfAborted(); onProgress(1, () => tr('video.packaging'), metrics ? { ...metrics, remainingSeconds: null } : null);
     return await invoke<string>('finish_video_export', { id });
   } catch (error) {
     if (id) await invoke('cancel_video_export', { id }).catch(() => {});

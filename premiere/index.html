@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>PlyMotion</title>
+<style>
+:root {color-scheme:dark;font:13px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;background:#232323;color:#eee}
+body {margin:14px} h1{font-size:15px;font-weight:600;margin:0 0 9px}
+button{display:inline-flex;align-items:center;gap:6px;color:inherit;font:inherit;border:1px solid #505050;background:#323232;border-radius:4px;padding:5px 9px;margin:4px 4px 4px 0}
+button:hover{border-color:#8abfff}button:disabled{opacity:.5}svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8}
+#status{display:block;overflow-wrap:anywhere;margin:12px 0;color:#c8c8c8;white-space:pre-line}#status.error{color:#ff968e}
+#templateName{display:block;font-size:12px;color:#aeaeae;overflow-wrap:anywhere}progress{accent-color:#5daaff;width:100%}
+input{accent-color:#5daaff;vertical-align:middle}label{display:block;margin-bottom:8px}
+select,input[type=text],input[type=number],textarea{border:1px solid #505050;border-radius:3px;background:#171717;color:inherit;font:inherit;box-sizing:border-box;padding:3px 6px}
+select,textarea{width:100%;margin-top:3px}textarea{resize:vertical}
+#fields{display:flex;gap:5px;align-items:center;margin:4px 0}#font{min-width:50px;flex:1}#size{width:64px}
+#color{width:30px;height:27px;padding:1px}
+section{border-top:1px solid #454545;margin-top:10px;padding-top:7px}
+#apply {color:#101820;background:#6db5ff}#templateName[hidden],button[hidden]{display:none}
+</style>
+</head>
+<body>
+<h1>PlyMotion</h1>
+<label><input id="auto" type="checkbox" checked> <span id="autoText"></span></label>
+<label><span id="modeLabel"></span><select id="mode"><option value="panel"></option><option value="captions"></option><option value="mogrt"></option></select></label>
+<button id="open"><svg viewBox="0 0 20 20"><path d="M2 16V4h6l2 2h7v3M2 16l3-7h13l-3 7Z"/></svg><span></span></button>
+<button id="template"><svg viewBox="0 0 20 20"><path d="M3 7V4h14v3M10 4v13M6 17h8"/></svg><span></span></button>
+<span id="templateName"></span>
+<progress hidden></progress>
+<output id="status" aria-live="polite"></output>
+<section>
+<button id="edit"><svg viewBox="0 0 20 20"><path d="M3 14 14 3l3 3L6 17H3zM11 6l3 3"/></svg><span></span></button>
+<div id="editor" hidden>
+<textarea id="content" rows="3" maxlength="10000"></textarea>
+<div id="fields"><input id="font" type="text" maxlength="200"><input id="size" type="number" min="1" max="2048" step="any"><input id="color" type="color"></div>
+<button id="apply"><svg viewBox="0 0 20 20"><path d="m2 10 5 5L18 4"/></svg><span></span></button>
+</div>
+</section>
+<script src="bridge.js"></script>
+<script src="project.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>

@@ -1,3 +1,4 @@
+import { tr, localizedTable } from './i18n.ts';
 import type { Move, AnalyzedMove, Review, ClassId, Color, Phase, EngineNode, Evaluation, ReviewEngine, SearchOptions, PieceSymbol, Square } from './types.ts';
 // Adapted from Barabosik/chess-analyzer @ b89cbf1 (GPL-3.0). See THIRD_PARTY.md.
 // Full-game review: runs the engine over every position, classifies each move,
@@ -40,39 +41,40 @@ export function detectOpening(moves: Move[]) {
   return last;
 }
 
-// Classification metadata (id -> glyph/label/colour var). Order = display order.
-export const CLASSES: Record<ClassId, { g: string; label: string; v: string }> = {
-  brilliant:  { g: "!!", label: "Brilliant",  v: "--brilliant" },
-  great:      { g: "!",  label: "Great",  v: "--great" },
-  best:       { g: "★", label: "Best", v: "--best" },
-  excellent:  { g: "✓", label: "Excellent",   v: "--excellent" },
-  good:       { g: "•", label: "Good",     v: "--good" },
-  forced:     { g: "→", label: "Forced",   v: "--forced" },
-  book:       { g: "◇", label: "Book",     v: "--book" },
-  inaccuracy: { g: "?!", label: "Inaccuracy",  v: "--inacc" },
-  mistake:    { g: "?",  label: "Mistake",     v: "--mistake" },
-  miss:       { g: "×", label: "Miss",        v: "--miss" },
-  blunder:    { g: "??", label: "Blunder",     v: "--blunder" },
-};
+// Classification metadata. The shared NAG palette supplies the icons.
+export const CLASSES: Record<ClassId, { label: string; v: string }> = localizedTable(() => ({
+  brilliant:  { label: tr('review.classBrilliant'), v: "--brilliant" },
+  great:      { label: tr('review.classGreat'), v: "--great" },
+  best:       { label: tr('review.classBest'), v: "--best" },
+  excellent:  { label: tr('review.classExcellent'), v: "--excellent" },
+  good:       { label: tr('review.classGood'), v: "--good" },
+  forced:     { label: tr('review.classForced'), v: "--forced" },
+  book:       { label: tr('review.classBook'), v: "--book" },
+  inaccuracy: { label: tr('review.classInaccuracy'), v: "--inacc" },
+  mistake:    { label: tr('review.classMistake'), v: "--mistake" },
+  miss:       { label: tr('review.classMiss'), v: "--miss" },
+  blunder:    { label: tr('review.classBlunder'), v: "--blunder" },
+}));
 export const CLASS_ORDER: ClassId[] = ["brilliant", "great", "best", "excellent", "good", "forced", "book", "inaccuracy", "mistake", "miss", "blunder"];
 
+export const NAG_CLASS: Partial<Record<number, ClassId>> = { 1: 'great', 2: 'mistake', 3: 'brilliant', 4: 'blunder', 6: 'inaccuracy', 7: 'forced' };
 export function moveClass(move: Move | null | undefined): ClassId | null {
-  return move?.cls || (({ 1: 'great', 2: 'mistake', 3: 'brilliant', 4: 'blunder', 6: 'inaccuracy', 7: 'forced' } as Record<number, ClassId>)[move?.nags?.[0] ?? -1]) || null;
+  return move?.cls || NAG_CLASS[move?.nags?.[0] ?? -1] || null;
 }
 
-export const CLASS_INFO: Record<ClassId, string> = {
-  brilliant: '妙手 · 有补偿的弃子，走后局面仍然成立。',
-  great: '关键着 · 最佳选择明显优于第二候选。',
-  best: '最佳着 · 与本次搜索的引擎第一选择完全一致。',
-  excellent: '优秀 · 几乎没有损失局面价值。',
-  good: '好棋 · 合理选择，存在小幅改进空间。',
-  forced: '强制着 · 当前局面仅有一个合法着法。',
-  book: '理论着 · 命中本地开局线路。',
-  inaccuracy: '不精准 · 局面价值有所下降。',
-  mistake: '失误 · 明显损失局面价值。',
-  miss: '错失机会 · 未利用对手上一手送出的胜机。',
-  blunder: '严重失误 · 局面价值大幅下降。',
-};
+export const CLASS_INFO: Record<ClassId, string> = localizedTable(() => ({
+  brilliant: tr('review.brilliantDetail'),
+  great: tr('review.greatDetail'),
+  best: tr('review.bestDetail'),
+  excellent: tr('review.excellentDetail'),
+  good: tr('review.goodDetail'),
+  forced: tr('review.forcedDetail'),
+  book: tr('review.bookDetail'),
+  inaccuracy: tr('review.inaccuracyDetail'),
+  mistake: tr('review.mistakeDetail'),
+  miss: tr('review.missDetail'),
+  blunder: tr('review.blunderDetail'),
+}));
 
 export function classifyMove({ legalCount, book = false, sacrifice = false, expectedPointsLoss, isBest = false, gap = null, evalAfter = 0, evalBefore = 0, materialBefore = 0, priorChance = null, chanceBefore = 0, chanceAfter = 0 }: { legalCount: number; book?: boolean; sacrifice?: boolean; expectedPointsLoss: number; isBest?: boolean; gap?: number | null; evalAfter?: number; evalBefore?: number; materialBefore?: number; priorChance?: number | null; chanceBefore?: number; chanceAfter?: number }): ClassId {
   const loss = expectedPointsLoss;
@@ -123,13 +125,13 @@ function evalWhite(node: Evaluation | null | undefined) {
 // ponytail: this is a score proxy, not calibrated human outcome probabilities or Chess.com CAPS;
 // fit a replacement curve against labelled games if calibration becomes necessary.
 export function expectedScore(evaluation: Partial<Pick<Evaluation, 'cp' | 'mate'>> | null | undefined, color: Color = 'w') {
-  if (color !== 'w' && color !== 'b') throw new Error('无效的走棋方');
+  if (color !== 'w' && color !== 'b') throw new Error(tr('chess.invalidSide'));
   const sign = color === 'w' ? 1 : -1;
   if (evaluation?.mate != null) {
-    if (!Number.isInteger(evaluation.mate) || evaluation.mate === 0) throw new Error('引擎未返回有效将杀评估。');
+    if (!Number.isInteger(evaluation.mate) || evaluation.mate === 0) throw new Error(tr('review.invalidMate'));
     return sign * evaluation.mate > 0 ? 1 : 0;
   }
-  if (typeof evaluation?.cp !== 'number' || !Number.isFinite(evaluation.cp)) throw new Error('引擎未返回有效评分，无法计算 Expected Points Loss。');
+  if (typeof evaluation?.cp !== 'number' || !Number.isFinite(evaluation.cp)) throw new Error(tr('review.invalidLoss'));
   return winPct(sign * evaluation.cp) / 100;
 }
 function material(chess: Chess, color: Color) {
@@ -291,7 +293,7 @@ export async function reviewGame(engine: ReviewEngine | ReviewEngine[], moves: M
       if (e.newGame) await e.newGame();
       const search = { depth, movetime: opts.movetime ?? 0, multipv: wantMulti, startFen, moves: moves.slice(0, i).map(m => m.uci) };
       node[i] = await e.analyse(fens[i], search);
-      if (!node[i]?.best) throw new Error('引擎未返回有效评估，请重试。');
+      if (!node[i]?.best) throw new Error(tr('review.invalidEvaluation'));
       expectedScore(node[i].best, fens[i].split(' ')[1] as Color);
       if (i < moves.length) {
         if (signal.cancelled) return;
@@ -299,7 +301,7 @@ export async function reviewGame(engine: ReviewEngine | ReviewEngine[], moves: M
         // Always search the actual move separately, even when it was the first choice.
         // Both searches use the same depth/time limits and a cleared hash table.
         const played = await e.analyse(fens[i], { ...search, multipv: 1, searchmoves: [moves[i].uci] });
-        if (!played?.best || played.best.move !== moves[i].uci) throw new Error('引擎未返回实战着法的有效评估，请重试。');
+        if (!played?.best || played.best.move !== moves[i].uci) throw new Error(tr('review.invalidPlayedMove'));
         expectedScore(played.best, moves[i].color);
         node[i].played = played.best;
       }

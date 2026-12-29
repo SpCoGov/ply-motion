@@ -1,0 +1,12 @@
+web/vendor/stockfish/*.js text eol=lf
+web/vendor/stockfish/*.ts text eol=lf
+web/vendor/stockfish/*.wasm binary
+licenses/stockfish/*.txt text eol=lf
+licenses/stockfish/*.md text eol=lf
+licenses/stockfish/*.tar.gz binary
+licenses/ffmpeg/*.sh text eol=lf
+licenses/ffmpeg/*.txt text eol=lf
+licenses/ffmpeg/*.md text eol=lf
+licenses/ffmpeg/*.tar.gz binary
+resources/ffmpeg/*.exe binary
+licenses/components/*.txt text eol=lf

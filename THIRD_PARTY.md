@@ -2,6 +2,11 @@
 
 Original PlyMotion code is licensed under Apache-2.0; see `LICENSE`. Third-party code and assets retain their own licenses. The GPLv3-derived application code listed below remains GPLv3, and distribution of the combined application remains subject to GPLv3; the Apache-2.0 declaration does not relicense upstream code. See https://www.apache.org/licenses/GPL-compatibility.html.
 
+## Interface font — JetBrains Mono (SIL Open Font License 1.1)
+
+- The context menus and move list use the unmodified [JetBrains Mono Regular v2.304](https://github.com/JetBrains/JetBrainsMono/tree/v2.304/fonts/webfonts) in `web/editor/fonts/JetBrainsMono-Regular.woff2`.
+- Copyright 2020 The JetBrains Mono Project Authors. The distribution includes the [font license](licenses/jetbrains-mono/OFL.txt).
+
 ## Interface icons — Google Material Symbols (Apache-2.0)
 
 - Source: https://github.com/google/material-design-icons, commit `bd8cb85bd4bad964fe6918f79665bb40c3a8efef`.
@@ -23,14 +28,15 @@ Original PlyMotion code is licensed under Apache-2.0; see `LICENSE`. Third-party
 - `web/vendor/chess.ts`: original TypeScript source from upstream tag `v1.1.0` (`src/chess.ts`), matching the previously bundled chess.js API and implementation.
 - Copyright (c) 2025 Jeff Hlywa. Complete copyright, conditions and disclaimer remain at the beginning of that file.
 
-## Stockfish.js 18 — GPLv3
+## Stockfish.js 18 Lite, single-threaded — GPLv3
 
-- https://github.com/nmrugg/stockfish.js
+- [stockfish@18.0.8](https://www.npmjs.com/package/stockfish/v/18.0.8), [source revision 93c994592dcf3b4b21052ab925e9b534df9c0918](https://github.com/nmrugg/stockfish.js/tree/93c994592dcf3b4b21052ab925e9b534df9c0918).
 - https://github.com/official-stockfish/Stockfish
 - `web/vendor/stockfish/stockfish-18-lite-single.js` and matching `.wasm`, copied unchanged from the upstream revision above.
 - `web/vendor/stockfish/stockfish-18-lite-single.ts` is PlyMotion's typed worker entry; the JavaScript file is the generated Emscripten runtime resource, not application source.
 - Loader identifies itself as Stockfish.js 18, copyright 2026 Chess.com, LLC. This open-source engine license does not apply to Chess.com website artwork or sounds.
-- For redistribution, supply corresponding engine source and build materials for the exact binaries; the vendor snapshot identifies the binaries, not a substitute for their corresponding source. Do this before publishing release binaries.
+- The [GPLv3 text](licenses/stockfish/COPYING.txt), [build instructions and checksums](licenses/stockfish/SOURCE.md) and [corresponding engine source archive](licenses/stockfish/stockfish-18.0.8-lite-single-source.tar.gz) are included. The desktop executable embeds the archive, including the NNUE input and the separate worker. In 组件管理, choose 许可与源码 next to Stockfish 18 Lite to view the terms or export the archive offline.
+- When publishing downloads, also provide this archive, the corresponding PlyMotion sources and build files alongside the matching application version.
 
 ## Lichess opening lines — CC0-1.0
 
@@ -47,7 +53,7 @@ Original PlyMotion code is licensed under Apache-2.0; see `LICENSE`. Third-party
 
 ## User-provided extracted SVG icons — separate rights
 
-- `web/assets/icons/`: 25 SVGs copied byte-for-byte from the user-provided `D:/ply-motion/svg-extracted/svg/` directory, including the free-piece icon used by animations. The asset README records the exact mappings.
+- The desktop application uses 30 SVGs from the user-provided material archived in `svg-extracted/svg/` at commit `3e836d34c92b`. The [asset README](web/assets/icons/README.md) lists the mappings. Six alternate side files are retained in the source archive and excluded from the desktop bundle.
 - The extraction manifest describes a JavaScript bundle supplied by the user; this does not establish an open redistribution license. These assets are not relicensed by the application's Apache-2.0 notice. Verify the original rights before redistribution.
 - The application uses only asset-directory copies. It does not load extraction scripts, templates, or source fragments at runtime. These SVGs replace the previous handwritten marks and ten classification PNGs.
 
@@ -57,20 +63,27 @@ Original PlyMotion code is licensed under Apache-2.0; see `LICENSE`. Third-party
 - Move audio: https://images.chesscomfiles.com/chess-themes/sounds/_MP3_/default/move-self.mp3
 - Capture audio: https://images.chesscomfiles.com/chess-themes/sounds/_MP3_/default/capture.mp3
 - Terms reviewed: https://www.chess.com/legal/user-agreement (2026-09-27).
-- No open redistribution grant verified. Rights remain with the original owners. `web/assets/chesscom/` is ignored by Git; its generated manifest records actual URLs, byte lengths and hashes. Do not describe these assets as GPL or Apache-2.0.
-- A local Tauri build embeds these files when present. Before distributing binaries, obtain permission or replace both these optional files and the extracted SVG icons with assets whose redistribution rights are established.
+- No open redistribution grant verified. Rights remain with the original owners. Git ignores `web/assets/chesscom/`. Vite downloads the two default sounds when missing and verifies them against the hashes in `scripts/download-assets.mjs`. The optional Neo download also generates a manifest for the complete set.
+- A local Tauri build embeds both sounds and any installed Neo pieces. Before distributing binaries, obtain permission or replace these files and the extracted SVG icons with assets whose redistribution rights are established.
 
 ## Desktop runtime
 
 - Tauri: https://github.com/tauri-apps/tauri (MIT / Apache-2.0 as applicable).
 - Resolved Rust dependency versions are recorded in `Cargo.lock`.
+- [Component manager dependency notices](licenses/components/NOTICE.txt) cover the Windows download, checksum and ZIP libraries. These notices are also available offline in the component license view.
 - Original project `icon.svg` is retained as supplied and used to generate the application icon.
 
-## Video encoder — external executable
+## FFmpeg 9.1 Lite for Windows x64 — GPLv3 or later
 
-- Video export invokes the user's locally installed FFmpeg through its CLI: https://ffmpeg.org/ffmpeg.html.
-- No FFmpeg binary or source is bundled. The installed build must include `libx264` and, for audio exports, `aac`. Its own build configuration and license remain applicable.
-- Frames are rendered using the existing piece/icon assets; video export does not change their licenses or grant additional asset rights.
+- PlyMotion includes a separate command-line build of [FFmpeg](https://ffmpeg.org/), copyright the FFmpeg developers, with [x264](https://www.videolan.org/developers/x264.html) and [zlib](https://zlib.net/). It uses GPL and version 3 build options. This software is based in part on the work of the Independent JPEG Group.
+- [Full GPL text](licenses/ffmpeg/COPYING.txt), [zlib notice](licenses/ffmpeg/ZLIB.txt), [source revisions, attribution and build instructions](licenses/ffmpeg/SOURCE.md) and [complete source archive](licenses/ffmpeg/ffmpeg-9.1-lite-source.tar.gz). The application carries the source archive for offline export. Provide the matching archive alongside every binary distribution.
+- Video export renders the existing piece and icon assets. Their licenses and redistribution restrictions still apply.
+
+## Optional native components
+
+- On request, the application fetches the chosen Windows x64 archive directly from [Stockfish releases](https://github.com/official-stockfish/Stockfish/releases) or [Gyan's FFmpeg full builds](https://github.com/GyanD/codexffmpeg/releases). These optional binaries are excluded from the installer. Their own GPLv3 terms and credits apply.
+- [Version catalog](src/components/catalog.json) records the upstream downloads, project source revisions and SHA-256 digests. Installation preserves the publisher's license, README and, for Stockfish, AUTHORS. The full FFmpeg builds have separate build options and dependencies. The Lite source archive covers only the bundled Lite executable.
+- Locally selected programs retain their own licenses. An external FFmpeg needs `libx264` and, for audio exports, `aac`.
 
 ## Editor UI and frontend build
 

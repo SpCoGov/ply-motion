@@ -1,0 +1,26 @@
+.component-manager { width:min(730px,94vw); max-height:90vh; overflow:auto; }
+.component-manager h2 { margin:0 0 16px; }
+.component-section { padding:10px 14px 6px; background:var(--bg); border:1px solid var(--border); border-radius:7px; }
+.component-section+.component-section { margin-top:12px; }
+.component-heading,.component-row,.component-confirm,.component-actions,.component-welcome { display:flex; gap:8px; align-items:center; }
+.component-heading { padding:0 0 9px; font-size:13px; }
+.component-heading>span:nth-of-type(2) { min-width:0; flex:1; color:var(--muted); text-overflow:ellipsis; white-space:nowrap; overflow:hidden; font-size:11px; }
+.component-row { padding:10px 0; border-top:1px solid var(--border); font-size:12px; }
+.component-row>div { min-width:0; flex:1; }
+.component-row small { display:block; color:var(--muted); font-size:11px; margin-top:4px; }
+.component-row select { max-width:100%; font-size:12px; }
+.component-row .ui-accent { min-width:98px; }
+.component-path { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; user-select:text; }
+.component-actions { margin-top:14px; justify-content:space-between; }
+.component-actions .dialog-actions { margin:0 0 0 auto; }
+.component-manager [role=alert] { color:#ff9c86; overflow-wrap:anywhere; }
+.component-manager [role=status] { color:var(--text); }
+.component-manager .engine-source pre { max-height:22vh; overflow:auto; }
+.component-confirm { margin-top:12px; font-size:12px; }
+.component-confirm span { margin-right:auto; }
+.component-progress { margin-top:14px; display:grid; grid-template-columns:minmax(170px,1fr) auto; align-items:center; gap:6px 12px; font-size:12px; }
+.component-progress span+span { color:var(--muted); font-variant-numeric:tabular-nums; }
+.component-progress progress { width:100%; height:8px; margin:0; accent-color:var(--accent); }
+.component-float { position:fixed; right:18px; bottom:18px; z-index:18; padding:12px; border-radius:7px; border:1px solid var(--border); background:var(--header); box-shadow:0 8px 26px #0007; font-size:12px; }
+.component-float .component-progress { margin:0 0 8px; }
+body:has(dialog:modal) .component-float { visibility:hidden; }

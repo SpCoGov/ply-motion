@@ -11,7 +11,7 @@
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
-    "allowJs": false,
+    "allowJs": true,
     "skipLibCheck": true,
     "types": [
       "vite/client",

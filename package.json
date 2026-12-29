@@ -7,14 +7,12 @@
   "scripts": {
     "start": "cargo tauri dev",
     "dev": "cargo tauri dev",
-    "preview": "vite",
     "build": "pnpm frontend:build && cargo build --release",
     "assets": "node scripts/download-assets.mjs",
     "icons": "node scripts/build-icons.mjs",
     "mcp": "node scripts/mcp.mjs",
-    "frontend:dev": "vite",
     "frontend:build": "vite build",
-    "test:project": "vite build && node --test \"scripts/*.test.mjs\"",
+    "test:project": "vite build && node --import ./scripts/test-locale.mjs --test \"scripts/*.test.mjs\"",
     "typecheck": "tsc"
   },
   "devDependencies": {

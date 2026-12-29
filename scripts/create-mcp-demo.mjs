@@ -46,9 +46,17 @@ try {
   const native = nativeBrowser.contexts()[0].pages().find(page => !page.url().includes('preview='));
   native.on('pageerror', error => console.error('Native page:', error.message));
   native.on('console', message => { if (message.type() === 'error') console.error('Native console:', message.text().slice(0, 300)); });
-  await native.getByRole('button', { name: 'MCP：关', exact: true }).waitFor();
-  await native.getByRole('button', { name: 'MCP：关', exact: true }).click();
-  await native.getByRole('button', { name: 'MCP：开', exact: true }).waitFor();
+  await native.getByRole('menubar').waitFor();
+  const language = await native.locator('html').getAttribute('lang');
+  const labels = JSON.parse(await readFile(new URL(`../web/locales/${language}.json`, import.meta.url), 'utf8'));
+  const mcpSettings = async () => {
+    await native.getByRole('menubar').getByRole('menuitem', { name: labels['menu.settings'], exact: true }).click();
+    await native.getByRole('menuitem', { name: labels['mcp.settingsDialog'], exact: true }).click();
+  };
+  await mcpSettings();
+  await native.getByRole('switch', { name: labels['mcp.enable'] }).click();
+  await native.getByRole('switch', { name: labels['mcp.enable'], checked: true }).waitFor();
+  await native.keyboard.press('Escape');
   sourceDuration = await native.evaluate(async data => {
     const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
     const context = new OfflineAudioContext(1, 1, 48000);
@@ -70,7 +78,7 @@ try {
     const started = Date.now(), response = await rpc('tools/call', { name, arguments: args });
     log.push({ tool: name, ms: Date.now() - started, error: !!response.isError, revision: response.structuredContent?.revision });
     if (response.isError) {
-      console.error('Native status:', await native.locator('.workspace-status').textContent(), 'exit:', app.exitCode);
+      console.error('Native status:', await native.locator('#message').textContent(), 'exit:', app.exitCode);
       await native.screenshot({ path: path.join(output, 'mcp-error.png') });
       throw new Error(response.content[0].text);
     }
@@ -119,7 +127,6 @@ try {
   server = await startServer(0);
   renderBrowser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || 'chrome' });
   const page = await renderBrowser.newPage({ viewport: { width: 1440, height: 960 } });
-  await page.goto(`http://127.0.0.1:${server.address().port}`); await page.locator('.move-button').first().waitFor();
   const videoPath = path.join(output, 'legal-beat-edit.mp4'), audioPath = path.join(output, 'mixed-audio.wav');
   let frames = 0, encoderError = '', encoded;
   await page.exposeFunction('encodeDemoData', async (kind, encodedBytes) => {
@@ -134,20 +141,24 @@ try {
     await new Promise((resolve, reject) => encoder.stdin.write(bytes, error => error ? reject(error) : resolve()));
     if (++frames % 90 === 0) console.log(`Export: ${frames} frames`);
   });
-  await page.evaluate(async ({ project, videoPath }) => {
-    const { exportVideo } = await import('/lib/video.ts');
+  // The isolated renderer needs its desktop transport before the entry point loads.
+  await page.addInitScript(videoPath => {
     const base64 = bytes => { let text = ''; for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(text); };
     window.__TAURI__ = { core: { invoke: async (command, args, options) => {
+      if (command === 'project_ready') return;
       if (command === 'start_video_export') return 'demo';
       if (command === 'finish_video_export') return videoPath;
       if (command === 'write_video_data') return window.encodeDemoData(options.headers['x-export-kind'], base64(new Uint8Array(args)));
       throw new Error(`Unexpected export command: ${command}`);
     } } };
+  }, videoPath);
+  await page.goto(`http://127.0.0.1:${server.address().port}`); await page.locator('.move-button').first().waitFor();
+  await page.evaluate(async project => {
+    const { exportVideo } = await import('/lib/video.ts');
     const settings = { ...project.output, width: 1080, height: 1080, fps: 30, crf: 19, bitrate: 0, sound: true, showNames: true, showMove: true, showEvaluation: false };
     const chesscom = project.assets.find(asset => asset.id === 'pieces').source.id === 'chesscom-neo';
     await exportVideo({ project, settings, chesscom, signal: new AbortController().signal, onProgress() {} });
-    delete window.__TAURI__;
-  }, { project: edited, videoPath });
+  }, edited);
   encoder.stdin.end(); await encoded; encoder = undefined;
   const info = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,width,height,r_frame_rate:format=duration', '-of', 'json', videoPath], { windowsHide: true, encoding: 'utf8' });
   assert.equal(info.status, 0); const metadata = JSON.parse(info.stdout);
@@ -158,7 +169,9 @@ try {
   const strip = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', videoPath, '-vf', "select='eq(n,60)+eq(n,150)+eq(n,240)+eq(n,330)+eq(n,420)+eq(n,510)',scale=360:360,tile=3x2", '-frames:v', '1', path.join(output, 'storyboard.png')], { windowsHide: true });
   assert.equal(strip.status, 0);
   console.log(`Finished: ${videoPath}`);
-  await native.getByRole('button', { name: 'MCP：开', exact: true }).click();
+  await mcpSettings();
+  await native.getByRole('switch', { name: labels['mcp.enable'] }).click();
+  await native.getByRole('switch', { name: labels['mcp.enable'], checked: false }).waitFor();
 } finally {
   lines?.close(); client?.kill(); encoder?.kill();
   await renderBrowser?.close(); await nativeBrowser?.close();

@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "studio.plymotion.app",
   "build": {
-    "beforeDevCommand": "pnpm frontend:dev",
+    "beforeDevCommand": "pnpm exec vite",
     "beforeBuildCommand": "pnpm frontend:build",
     "devUrl": "http://127.0.0.1:4173",
     "frontendDist": "dist"
@@ -13,29 +13,57 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "PlyMotion · 动画工作台",
+        "title": "PlyMotion",
         "width": 1440,
         "height": 960,
         "minWidth": 900,
         "minHeight": 700,
-        "backgroundColor": "#111715",
+        "visible": false,
+        "theme": "Dark",
+        "backgroundColor": "#1b1b1b",
         "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' data: ipc: http://ipc.localhost",
-      "devCsp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' data: ipc: http://ipc.localhost ws://127.0.0.1:4173 http://127.0.0.1:4173"
+      "capabilities": [
+        {
+          "identifier": "main-window-title",
+          "windows": ["main"],
+          "permissions": ["core:window:allow-set-title"]
+        }
+      ],
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: ipc: http://ipc.localhost",
+      "devCsp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: ipc: http://ipc.localhost ws://127.0.0.1:4173 http://127.0.0.1:4173"
     }
   },
   "bundle": {
     "active": true,
+    "resources": [
+      "LICENSE",
+      "THIRD_PARTY.md",
+      "licenses/jetbrains-mono/OFL.txt",
+      "licenses/components/NOTICE.txt",
+      "licenses/stockfish/COPYING.txt",
+      "licenses/stockfish/SOURCE.md",
+      "licenses/ffmpeg/COPYING.txt",
+      "licenses/ffmpeg/SOURCE.md",
+      "licenses/ffmpeg/ZLIB.txt",
+      "scripts/mcp.mjs",
+      "scripts/mcp-input.mjs",
+      "scripts/mcp-tools.mjs"
+    ],
     "targets": [
       "nsis"
     ],
+    "windows": {
+      "nsis": {
+        "languages": ["English", "SimpChinese", "TradChinese", "Japanese", "Korean"]
+      }
+    },
     "icon": [
       "icons/icon.ico"
     ],
-    "license": "Apache-2.0",
-    "shortDescription": "国际象棋棋谱与着法分析"
+    "license": "GPL-3.0-only",
+    "shortDescription": "PlyMotion"
   }
 }

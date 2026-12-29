@@ -1,11 +1,13 @@
+import { tr } from '../lib/i18n.ts';
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
 import { MaterialIcon as Icon } from './ui/material-icon';
+import { Button } from './ui/button';
 
 type Mode = 'pan' | 'start' | 'end';
 type Range = { from: number; to: number };
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 
-export function TimelineScrollbar({ total, from, to, minSpan, onChange, label = '时间线', controls = 'timeline-scroll-area' }: Range & {
+export function TimelineScrollbar({ total, from, to, minSpan, onChange, label = tr('panel.timeline'), controls = 'timeline-scroll-area' }: Range & {
   total: number; minSpan: number; onChange: (from: number, to: number) => void; label?: string; controls?: string;
 }) {
   const drag = useRef<(Range & { mode: Mode; x: number; width: number }) | null>(null);
@@ -36,19 +38,19 @@ export function TimelineScrollbar({ total, from, to, minSpan, onChange, label = 
     const delta = { ArrowLeft: -step, ArrowRight: step, PageUp: -(to - from), PageDown: to - from, Home: -total, End: total }[e.key];
     if (delta !== undefined) { e.preventDefault(); e.stopPropagation(); change(mode, delta); }
   };
-  const valueText = `${(from / 1000).toFixed(2)} – ${(to / 1000).toFixed(2)} 秒`;
-  return <div className="timeline-viewport" role="group" aria-label={`${label}滚动与缩放`}>
+  const valueText = tr('timeline.timeRange', { from: (from / 1000).toFixed(2), to: (to / 1000).toFixed(2) });
+  return <div className="timeline-viewport" role="group" aria-label={tr('timeline.scrollZoom', { label })}>
     <div className="timeline-range-track" onPointerDown={down}
       onPointerMove={e => { if (drag.current) change(drag.current.mode, (e.clientX - drag.current.x) / drag.current.width * total, drag.current); }}
       onPointerUp={() => { drag.current = null; }} onPointerCancel={cancel} onLostPointerCapture={cancel}>
       <div className="timeline-range-thumb" style={{ left: `${total ? from / total * 100 : 0}%`, width: `${total ? (to - from) / total * 100 : 100}%` }}>
-        <button className="timeline-range-handle" data-range-mode="start" role="slider" aria-label={`${label}可见范围起点`} aria-orientation="horizontal"
-          aria-valuemin={0} aria-valuemax={Math.max(0, to - minSpan)} aria-valuenow={from} aria-valuetext={valueText} onKeyDown={e => key(e, 'start')} title="拖动左端缩放，固定右端" />
-        <div className="timeline-range-pan" data-range-mode="pan" role="scrollbar" tabIndex={0} aria-label={`平移${label}`} aria-orientation="horizontal"
+        <Button variant="plain" icon="chevron_right" iconSize={10} className="timeline-range-handle" data-range-mode="start" role="slider" aria-label={tr('timeline.visibleStart', { label })} aria-orientation="horizontal"
+          aria-valuemin={0} aria-valuemax={Math.max(0, to - minSpan)} aria-valuenow={from} aria-valuetext={valueText} onKeyDown={e => key(e, 'start')} />
+        <div className="timeline-range-pan" data-range-mode="pan" role="scrollbar" tabIndex={0} aria-label={tr('timeline.pan', { label })} aria-orientation="horizontal"
           aria-controls={controls} aria-valuemin={0} aria-valuemax={Math.max(0, total - (to - from))} aria-valuenow={from} aria-valuetext={valueText}
-          onKeyDown={e => key(e, 'pan')} title="拖动平移；左右端点调整缩放"><Icon name="drag_handle" size={16} /></div>
-        <button className="timeline-range-handle" data-range-mode="end" role="slider" aria-label={`${label}可见范围终点`} aria-orientation="horizontal"
-          aria-valuemin={Math.min(total, from + minSpan)} aria-valuemax={total} aria-valuenow={to} aria-valuetext={valueText} onKeyDown={e => key(e, 'end')} title="拖动右端缩放，固定左端" />
+          onKeyDown={e => key(e, 'pan')}><Icon name="drag_handle" size={16} /></div>
+        <Button variant="plain" icon="chevron_right" iconSize={10} className="timeline-range-handle" data-range-mode="end" role="slider" aria-label={tr('timeline.visibleEnd', { label })} aria-orientation="horizontal"
+          aria-valuemin={Math.min(total, from + minSpan)} aria-valuemax={total} aria-valuenow={to} aria-valuetext={valueText} onKeyDown={e => key(e, 'end')} />
       </div>
     </div>
   </div>;

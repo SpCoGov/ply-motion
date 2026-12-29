@@ -1,15 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { tr, localizedTable } from '../lib/i18n.ts';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { ColorField, previewColor } from './ui/color-field';
+import { previewBoardColors } from '../lib/color-preview.ts';
 import { editProject, refreshPreview } from '../app.ts';
-import { PIECE_KEYS, pieceName, configuredAsset, assignPieceAsset, assignBoardStyle, boardSquareStyle, importMedia } from '../lib/assets.ts';
+import { PIECE_KEYS, pieceName, configuredAsset, assignPieceAsset, assignBoardStyle, boardSquareStyle, importMedia, AUDIO_ACCEPT, IMAGE_ACCEPT } from '../lib/assets.ts';
 import { pieceSource, renderBoard } from '../lib/board.ts';
 import { pieceAssetLocked, trackState } from '../lib/editing.ts';
 import { soundBuffers, scheduleSound } from '../lib/audio.ts';
 import type { PieceKey, PieceAssetField, SoundKind, Asset, BoardTone } from '../lib/types.ts';
 import { useEditor } from './store';
+import { MediaBin } from './media-bin';
 import { Button } from './ui/button';
-import { MaterialIcon as Icon } from './ui/material-icon';
 
-const labels = { icon: '棋子图标', move: '走子音效', capture: '吃子音效' };
+const labels = localizedTable(() => ({ icon: tr('piece.icon'), move: tr('audio.moveSound'), capture: tr('audio.captureSound') }));
 export function Assets() {
   const project = useEditor(s => s.project)!, chesscom = useEditor(s => s.chesscom), fileBusy = useEditor(s => s.fileBusy);
   const [selected, setSelected] = useState<PieceKey | 'board' | null>(null), [pending, setPending] = useState(false), [error, setError] = useState('');
@@ -30,11 +33,19 @@ export function Assets() {
     if (selected === 'board' && boardPreview.current) renderBoard(boardPreview.current, '8/8/8/8/8/8/8/8 w - - 0 1', { project });
     return stopAudio;
   }, [selected, project, chesscom]);
+  useEffect(() => {
+    const board = boardPreview.current;
+    if (selected !== 'board' || !board) return;
+    return previewColor.subscribe((next, prev) => previewBoardColors(board, project, next.draft, prev.draft));
+  }, [selected, project]);
   useEffect(() => () => { ++epoch.current; stopAudio(); }, []);
-  const choose = (keys: PieceKey[] | BoardTone, field: PieceAssetField) => {
+  const choose = (keys: PieceKey[] | BoardTone, field: PieceAssetField, drop?: DragEvent) => {
+    if (pending || fileBusy) return;
+    if (drop && drop.dataTransfer.files.length !== 1) { setError(tr('media.dropOne')); return; }
     refreshPreview(); stopAudio(); setError('');
     choice.current = { keys, field, epoch: ++epoch.current, assets: project.assets };
-    input.current!.accept = field === 'icon' ? '.png,.jpg,.jpeg,.webp,.svg' : '.wav,.mp3,.m4a,.aac,.ogg,.flac,.webm';
+    if (drop) { void load(drop.dataTransfer.files[0]); return; }
+    input.current!.accept = field === 'icon' ? IMAGE_ACCEPT : AUDIO_ACCEPT;
     input.current!.value = ''; input.current!.click();
   };
   const apply = (keys: PieceKey[] | BoardTone, field: PieceAssetField, asset: Asset | null) => {
@@ -46,7 +57,7 @@ export function Assets() {
     try {
       const asset = await importMedia(file, request.field === 'icon' ? 'image' : 'audio');
       if (request.epoch !== epoch.current) return;
-      if (useEditor.getState().project!.assets !== request.assets || useEditor.getState().fileBusy) throw new Error('工程已切换，请重新选择素材。');
+      if (useEditor.getState().project!.assets !== request.assets || useEditor.getState().fileBusy) throw new Error(tr('media.projectSwitched'));
       apply(request.keys, request.field, asset);
     } catch (caught) { if (request.epoch === epoch.current) setError(caught instanceof Error ? caught.message : String(caught)); }
     finally { if (request.epoch === epoch.current) { setPending(false); choice.current = null; } }
@@ -55,44 +66,49 @@ export function Assets() {
     stopAudio(); setError('');
     const token = audition.current, ctx = new AudioContext(); audio.current = ctx;
     try {
-      const [, buffers] = await Promise.all([ctx.resume(), soundBuffers(ctx, chesscom, undefined, project)]);
+      const [, buffers] = await Promise.all([ctx.resume(), soundBuffers(project)]);
       if (token !== audition.current) return;
       const asset = configuredAsset(project, selected === 'board' ? null : selected, kind), buffer = buffers[asset?.id || kind];
-      source.current = scheduleSound(ctx, kind, ctx.currentTime, buffer?.duration || .13, 0, buffer);
+      if (!buffer) throw new Error(tr('audio.unreadable'));
+      source.current = scheduleSound(ctx, buffer, ctx.currentTime);
     } catch (caught) { if (token === audition.current) { stopAudio(); setError(caught instanceof Error ? caught.message : String(caught)); } }
   };
   return <div className="panel-body assets-panel">
+    <MediaBin />
+    <strong className="media-piece-heading">{tr('board.piecesAndBoard')}</strong>
     {(['w', 'b'] as const).map(color => <div className="piece-library" key={color}>{PIECE_KEYS.filter(key => key[0] === color).map(key =>
-      <button key={key} disabled={fileBusy || pending} aria-label={`设置${pieceName(key)}`} title={pieceName(key)} onClick={() => { refreshPreview(); setError(''); ++epoch.current; setSelected(key); }}>
-        <img src={pieceSource(key[1], color, chesscom, project)} alt={pieceName(key)} />
-      </button>)}</div>)}
-    <Button className="board-asset-button" disabled={fileBusy || pending} onClick={() => { refreshPreview(); setError(''); ++epoch.current; setSelected('board'); }}><Icon name="tune" />设置棋盘</Button>
-    <input ref={input} type="file" hidden aria-label="导入棋子素材" onChange={e => void load(e.target.files?.[0])} />
+      <Button variant="plain" key={key} icon={<img src={pieceSource(key[1], color, chesscom, project)} alt="" draggable={false} />}
+        disabled={fileBusy || pending} aria-label={tr('piece.configure', { piece: pieceName(key) })} title={pieceName(key)}
+        onClick={() => { refreshPreview(); setError(''); ++epoch.current; setSelected(key); }} />)}</div>)}
+    <Button icon="tune" className="board-asset-button" disabled={fileBusy || pending} onClick={() => { refreshPreview(); setError(''); ++epoch.current; setSelected('board'); }}>{tr('board.configure')}</Button>
+    <input ref={input} type="file" hidden aria-label={tr('piece.import')} onChange={e => void load(e.target.files?.[0])} />
     <dialog className="piece-settings-dialog" ref={dialog} aria-labelledby="piece-settings-title" onCancel={e => { e.preventDefault(); close(); }} onClose={() => { if (selected) close(); }}>
-      <div className="dialog-heading"><h2 id="piece-settings-title">{selected === 'board' ? '棋盘设置' : selected && `${pieceName(selected)}设置`}</h2><Button aria-label={selected === 'board' ? '关闭棋盘设置' : '关闭棋子设置'} onClick={close}><Icon name="close" /></Button></div>
-      {selected === 'board' ? <><div className="board-settings-preview" role="img" aria-label="棋盘外观预览" ref={boardPreview} />
+      <div className="dialog-heading"><h2 id="piece-settings-title">{selected === 'board' ? tr('board.settings') : selected && tr('piece.settings', { piece: pieceName(selected) })}</h2><Button icon="close" variant="ghost" aria-label={selected === 'board' ? tr('board.closeSettings') : tr('piece.closeSettings')} onClick={close} /></div>
+      {selected === 'board' ? <><div className="board-settings-preview" role="img" aria-label={tr('board.preview')} ref={boardPreview} />
         <div className="piece-settings-fields">{(['light', 'dark'] as const).map(tone => {
-          const label = tone === 'light' ? '浅色格' : '深色格', style = boardSquareStyle(project, tone);
+          const label = tone === 'light' ? tr('board.lightSquares') : tr('board.darkSquares'), style = boardSquareStyle(project, tone);
           const asset = project.edits.assets?.find(a => a.id === project.edits.boardStyle?.[tone]?.texture);
-          return <section key={tone}><div className="asset-field-heading"><strong>{label}</strong><span title={asset?.source.kind === 'embedded' ? asset.source.name : ''}>{asset?.source.kind === 'embedded' ? asset.source.name : '纯色'}</span></div>
-            <div className="asset-field-actions"><label className="board-color-picker">颜色<input type="color" aria-label={`${label}颜色`} value={style.color} disabled={pending || fileBusy || boardLocked} onChange={e => setError(editProject(edits => assignBoardStyle(edits, tone, { color: e.target.value })) || '')} /></label>
-              <Button disabled={pending || fileBusy || boardLocked} aria-label={`选择${label}纹理`} onClick={() => choose(tone, 'icon')}><Icon name="image" />选择纹理</Button>
-              <Button disabled={!style.texture || pending || fileBusy || boardLocked} aria-label={`移除${label}纹理`} onClick={() => apply(tone, 'icon', null)}><Icon name="close" />移除纹理</Button>
-              <Button disabled={!project.edits.boardStyle?.[tone] || pending || fileBusy || boardLocked} aria-label={`恢复${label}默认`} onClick={() => setError(editProject(edits => assignBoardStyle(edits, tone, null)) || '')}><Icon name="restart_alt" />恢复默认</Button>
+          return <section key={tone} onDrop={e => boardLocked ? setError(tr('board.locked')) : choose(tone, 'icon', e)}><div className="asset-field-heading"><strong>{label}</strong><span title={asset?.source.kind === 'embedded' ? asset.source.name : ''}>{asset?.source.kind === 'embedded' ? asset.source.name : tr('paint.solid')}</span></div>
+            <div className="asset-field-actions"><label className="board-color-picker">{tr('paint.color')}<ColorField label={tr('paint.colorFor', { label })} value={style.color}
+              disabled={pending || fileBusy || boardLocked} preview={color => ({ kind: 'square', tone, color })}
+              change={color => setError(editProject(edits => assignBoardStyle(edits, tone, { color })) || '')} /></label>
+              <Button icon="image" disabled={pending || fileBusy || boardLocked} aria-label={tr('paint.chooseTextureFor', { label })} onClick={() => choose(tone, 'icon')}>{tr('paint.chooseTexture')}</Button>
+              <Button icon="close" disabled={!style.texture || pending || fileBusy || boardLocked} aria-label={tr('paint.removeTextureFor', { label })} onClick={() => apply(tone, 'icon', null)}>{tr('paint.removeTexture')}</Button>
+              <Button icon="restart_alt" disabled={!project.edits.boardStyle?.[tone] || pending || fileBusy || boardLocked} aria-label={tr('common.resetFor', { label })} onClick={() => setError(editProject(edits => assignBoardStyle(edits, tone, null)) || '')}>{tr('common.restoreDefaults')}</Button>
             </div></section>;
         })}</div></> : selected && <><img className="piece-settings-preview" src={pieceSource(selected[1], selected[0], chesscom, project)} alt={pieceName(selected)} />
         <div className="piece-settings-fields">{(['icon', 'move', 'capture'] as const).map(field => {
           const locked = pieceAssetLocked(project, selected, field);
-          const asset = configuredAsset(project, selected, field), name = asset?.source.kind === 'embedded' ? asset.source.name : field === 'icon' ? chesscom ? 'NEO' : 'CBURNETT' : '默认音效';
-          return <section key={field}><div className="asset-field-heading"><strong>{labels[field]}{locked ? '（轨道已锁定）' : ''}</strong><span title={name}>{name}</span></div>
-            <div className="asset-field-actions"><Button disabled={pending || fileBusy || locked} aria-label={`选择${pieceName(selected)}${labels[field]}`} onClick={() => choose([selected], field)}><Icon name="file_upload" />选择文件</Button>
-              {field !== 'icon' && <Button disabled={pending} aria-label={`试听${labels[field]}`} onClick={() => void listen(field)}><Icon name="play_arrow" />试听</Button>}
-              <Button disabled={!asset || pending || fileBusy || locked} aria-label={`恢复${pieceName(selected)}${labels[field]}`} onClick={() => apply([selected], field, null)}><Icon name="restart_alt" />恢复默认</Button>
-              {field !== 'icon' && <Button disabled={pending || fileBusy || locked} aria-label={`${labels[field]}应用到全部棋子`} onClick={() => apply(PIECE_KEYS, field, asset || null)}><Icon name="swap_horiz" />应用到全部棋子</Button>}
+          const asset = configuredAsset(project, selected, field), name = asset?.source.kind === 'embedded' ? asset.source.name : field === 'icon' ? chesscom ? 'NEO' : 'CBURNETT' : tr('piece.chesscomDefault');
+          return <section key={field} onDrop={e => locked ? setError(tr('track.locked')) : choose([selected], field, e)}><div className="asset-field-heading"><strong>{labels[field]}{locked ? tr('track.lockedNote') : ''}</strong><span title={name}>{name}</span></div>
+            <div className="asset-field-actions"><Button icon="file_upload" disabled={pending || fileBusy || locked} aria-label={tr('piece.chooseAsset', { piece: pieceName(selected), field: labels[field] })} onClick={() => choose([selected], field)}>{tr('common.chooseFile')}</Button>
+              {field !== 'icon' && <Button icon="play_arrow" disabled={pending} aria-label={tr('audio.previewField', { field: labels[field] })} onClick={() => void listen(field)}>{tr('audio.preview')}</Button>}
+              <Button icon="restart_alt" disabled={!asset || pending || fileBusy || locked} aria-label={tr('piece.restoreAsset', { piece: pieceName(selected), field: labels[field] })} onClick={() => apply([selected], field, null)}>{tr('common.restoreDefaults')}</Button>
+              {field !== 'icon' && <Button icon="swap_horiz" disabled={pending || fileBusy || locked} aria-label={tr('piece.applyToAll', { field: labels[field] })} onClick={() => apply(PIECE_KEYS, field, asset || null)}>{tr('piece.applyAll')}</Button>}
             </div></section>;
         })}</div></>}
-      <div className="asset-feedback" role="status">{pending ? '正在导入素材…' : error}</div>
-      <div className="dialog-actions"><Button variant="accent" onClick={close}>完成</Button></div>
+      <div className="asset-feedback" role="status">{pending ? tr('media.importing') : error}</div>
+      <div className="dialog-actions"><Button icon="check" variant="accent" onClick={close}>{tr('common.finish')}</Button></div>
     </dialog>
   </div>;
 }
