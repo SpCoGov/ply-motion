@@ -1,4 +1,4 @@
-import { togglePlaying } from '../app.ts';
+import { togglePlaying } from '../app/transport.ts';
 import { useEditor } from './store';
 import { Button } from './ui/button';
 import { playAction } from './ui/dom-button';

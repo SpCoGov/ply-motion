@@ -1,5 +1,5 @@
 import { tr } from '../lib/i18n.ts';
-import { message } from '../app.ts';
+import { message } from '../app/dom.ts';
 import { Action, Divider, showContextMenu } from './ui/context-menu';
 
 export function showTextMenu(event: MouseEvent) {

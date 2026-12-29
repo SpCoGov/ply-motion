@@ -1,6 +1,7 @@
 import { tr, locale } from '../lib/i18n.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { message, restoreProjectSnapshot } from '../app.ts';
+import { message } from '../app/dom.ts';
+import { restoreProjectSnapshot } from '../app/project-files.ts';
 import { Button } from './ui/button';
 import { SaveDialogActions } from './ui/dialog-actions';
 

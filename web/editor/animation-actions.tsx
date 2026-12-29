@@ -1,4 +1,7 @@
-import { editProject, getCurrentProject, message, stopPlaying } from '../app.ts';
+import { message } from '../app/dom.ts';
+import { getCurrentProject } from '../app/state.ts';
+import { stopPlaying } from '../app/transport.ts';
+import { editProject } from '../app/edits.ts';
 import { switchIds } from '../lib/effect-switches';
 import { switchContext, switchBatch, applySwitchBatch } from '../lib/effect-batch';
 import { tr } from '../lib/i18n.ts';

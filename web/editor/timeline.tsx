@@ -1,6 +1,8 @@
 import { tr, localizedTable } from '../lib/i18n.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { seekTime, selectCamera, selectObject, selectTimelineItems, setFollow, beginEdit, scheduleDrag, finishEdit, editProject, deleteTimelineSelection } from '../app.ts';
+import { selectCamera, selectObject, selectTimelineItems, setFollow } from '../app/selection.ts';
+import { seekTime } from '../app/transport.ts';
+import { beginEdit, scheduleDrag, finishEdit, editProject, deleteTimelineSelection } from '../app/edits.ts';
 import { shortcutCommand, useShortcuts } from './shortcut-store';
 import { snapToBoundary } from '../lib/playback.ts';
 import { useEditor, type Clip } from './store';

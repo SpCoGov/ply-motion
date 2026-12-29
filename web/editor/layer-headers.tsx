@@ -1,6 +1,6 @@
 import { tr } from '../lib/i18n.ts';
 import { Fragment, type ComponentProps, type ReactNode, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
-import { beginEdit, editProject, finishEdit, scheduleDrag } from '../app.ts';
+import { beginEdit, editProject, finishEdit, scheduleDrag } from '../app/edits.ts';
 import { moveSceneObjects, configureVisualRow, deleteVisualRow, moveVisualRow, nagRowMerge, switchVisualSide, toggleVisualRow, type VisualTrack } from '../lib/annotation-track.ts';
 import { atGap, belowPieces, besidePlane, maxLayerHeight, maxLayerName, minLayerHeight, type LayerBand, type LayerPosition } from '../lib/layers.ts';
 import { adjacentLayer, adjacentObject, sideOf, type SceneRow, reorderAt, revealLayer, scrollLayers, type LayerLayout, type LayerReorder, type LayerResize } from './layer-layout';

@@ -1,7 +1,10 @@
 import { tr } from '../lib/i18n.ts';
 import { audioLocked } from '../lib/audio-edit.ts';
 import { create } from 'zustand';
-import { editProject, message, openCurrentProject, openOverlay } from '../app.ts';
+import { message } from '../app/dom.ts';
+import { openOverlay } from '../app/annotations.ts';
+import { editProject } from '../app/edits.ts';
+import { openCurrentProject } from '../app/project-files.ts';
 import { assignMusic, importAudio, importMedia, MAX_EMBEDDED_DATA, MAX_MEDIA_BYTES, mediaKind } from '../lib/assets.ts';
 import { customBuffers } from '../lib/audio.ts';
 import type { BeatMode } from '../lib/beat-detection.ts';

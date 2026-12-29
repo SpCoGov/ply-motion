@@ -1,6 +1,9 @@
 import { tr } from '../lib/i18n.ts';
 import { Fragment, useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactElement, type RefObject } from 'react';
-import { beginEdit, editProject, finishEdit, message, scheduleDrag, seekTime, selectMoveRange } from '../app';
+import { message } from '../app/dom.ts';
+import { selectMoveRange } from '../app/selection.ts';
+import { seekTime } from '../app/transport.ts';
+import { beginEdit, editProject, finishEdit, scheduleDrag } from '../app/edits.ts';
 import { MAX_TIMELINE_MS } from '../lib/annotations';
 import { snapToBoundary, type TimeMap } from '../lib/playback';
 import { pauseBefore, prepareRipple } from '../lib/ripple';

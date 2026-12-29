@@ -1,6 +1,7 @@
 import { tr } from '../lib/i18n.ts';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { beginEdit, editProject, finishEdit, scheduleDrag, setFollow } from '../app.ts';
+import { setFollow } from '../app/selection.ts';
+import { beginEdit, editProject, finishEdit, scheduleDrag } from '../app/edits.ts';
 import { audioBounds, audioLocked, duplicateAudio, trimAudio, writeAudio, type AudioItem } from '../lib/audio-edit.ts';
 import { audioEnd, levelAt, setVolumeKey } from '../lib/audio-envelope.ts';
 import { snapToBoundary } from '../lib/playback.ts';

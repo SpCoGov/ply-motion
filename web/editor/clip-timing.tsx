@@ -1,6 +1,6 @@
 import { tr } from '../lib/i18n.ts';
 import { useEffect, useRef } from 'react';
-import { beginEdit, editProject, finishEdit } from '../app.ts';
+import { beginEdit, editProject, finishEdit } from '../app/edits.ts';
 import { clipTimeLimit, ease, editable } from '../lib/editing.ts';
 import type { Clip } from '../lib/types.ts';
 import { useEditor } from './store';

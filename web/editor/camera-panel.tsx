@@ -1,7 +1,11 @@
 import { tr } from '../lib/i18n.ts';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CameraPose } from '../lib/types.ts';
-import { addBeatAtPlayhead, auditionBeat, clearBeats, clearDirectorOverride, editProject, getCurrentProject, jumpBeat, seekTime, selectShake } from '../app.ts';
+import { getCurrentProject } from '../app/state.ts';
+import { selectShake } from '../app/selection.ts';
+import { seekTime } from '../app/transport.ts';
+import { clearDirectorOverride, editProject } from '../app/edits.ts';
+import { addBeatAtPlayhead, auditionBeat, clearBeats, jumpBeat } from '../app/timeline-marks.ts';
 import { CAMERA_DEFAULT, FOLLOW_FOCUS_DEFAULT, alignMovesToBeats, beatsFromTempo, cameraPose, emptyCamera, focusCamera, putCameraKey, resolveCamera } from '../lib/camera-beats.ts';
 import { ariaShortcut, shortcutHint } from '../lib/shortcuts';
 import { useShortcuts } from './shortcut-store';

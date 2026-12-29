@@ -1,6 +1,7 @@
 import { tr } from '../lib/i18n.ts';
 import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { editProject, toggleAudioSwitch } from '../app.ts';
+import { toggleAudioSwitch } from '../app/transport.ts';
+import { editProject } from '../app/edits.ts';
 import { trackState } from '../lib/editing.ts';
 import { useEditor } from './store';
 import { Button } from './ui/button';

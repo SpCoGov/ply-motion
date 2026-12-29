@@ -1,7 +1,10 @@
 import { splitMessage, tr, localizedTable } from '../lib/i18n.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { IDockviewPanelProps } from 'dockview-react';
-import { editProject, getCurrentProject, message, replayMoveAt, viewAnnotation } from '../app.ts';
+import { message } from '../app/dom.ts';
+import { getCurrentProject } from '../app/state.ts';
+import { replayMoveAt, viewAnnotation } from '../app/transport.ts';
+import { editProject } from '../app/edits.ts';
 import { automaticPaths, editAnnotations, isSquare, manualPath, MAX_SPAN_MS, MAX_SPAN_STEPS, MAX_TIMELINE_MS, pathKey, resolvePath, spanEnd, spanStart } from '../lib/annotations.ts';
 import { timeMap } from '../lib/playback.ts';
 import { paintBackground, pathPaintAt } from '../lib/annotation-paint.ts';

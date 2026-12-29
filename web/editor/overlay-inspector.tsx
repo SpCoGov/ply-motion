@@ -1,7 +1,10 @@
 import { tr } from '../lib/i18n.ts';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { IDockviewPanelProps } from 'dockview-react';
-import { editProject, openOverlay, seekTime, type OverlayRequest } from '../app.ts';
+import type { OverlayRequest } from '../app/state.ts';
+import { seekTime } from '../app/transport.ts';
+import { openOverlay } from '../app/annotations.ts';
+import { editProject } from '../app/edits.ts';
 import { cleanAssets } from '../lib/assets.ts';
 import { trackState } from '../lib/editing.ts';
 import { layerOrder, overlayKey } from '../lib/layers.ts';

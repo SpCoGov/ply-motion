@@ -1,5 +1,7 @@
 import { useEffect, useRef, type PointerEvent } from 'react';
-import { beginEdit, deleteTimelineSelection, editProject, finishEdit, scheduleDrag, seekTime, selectShake, setFollow } from '../app';
+import { selectShake, setFollow } from '../app/selection.ts';
+import { seekTime } from '../app/transport.ts';
+import { beginEdit, deleteTimelineSelection, editProject, finishEdit, scheduleDrag } from '../app/edits.ts';
 import { tr } from '../lib/i18n';
 import { snapToBoundary } from '../lib/playback';
 import type { CameraShake } from '../lib/types';

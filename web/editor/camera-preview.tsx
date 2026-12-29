@@ -1,7 +1,9 @@
 import { tr, subscribeLocale } from '../lib/i18n.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { IDockviewPanelProps } from 'dockview-react';
-import { getCurrentProject, openVideoExport, seekTime, stepPreviewFrame, togglePlaying } from '../app.ts';
+import { getCurrentProject } from '../app/state.ts';
+import { seekTime, stepPreviewFrame, togglePlaying } from '../app/transport.ts';
+import { openVideoExport } from '../app/video-export.ts';
 import { PlayButton } from './play-button';
 import { createVideoRenderer } from '../lib/video.ts';
 import { livePreviewTime } from '../lib/playback.ts';

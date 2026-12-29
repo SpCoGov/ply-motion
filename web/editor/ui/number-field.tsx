@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { beginEdit, finishEdit } from '../../app.ts';
+import { beginEdit, finishEdit } from '../../app/edits.ts';
 import { useEditor } from '../store';
 
 export function NumberField({ id, label, value, min, max, step = 1, dragStep = step, digits, mixed = false, disabled = false, change, cancel }: {

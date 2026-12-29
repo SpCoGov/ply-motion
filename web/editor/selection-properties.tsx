@@ -1,5 +1,9 @@
 import { useMemo, type ComponentProps, type ReactNode } from 'react';
-import { deleteTimelineSelection, editProject, editVisual, getCurrentProject, openVideoExport, selectCamera, showAnnotations } from '../app';
+import { getCurrentProject } from '../app/state.ts';
+import { selectCamera } from '../app/selection.ts';
+import { showAnnotations } from '../app/annotations.ts';
+import { deleteTimelineSelection, editProject, editVisual } from '../app/edits.ts';
+import { openVideoExport } from '../app/video-export.ts';
 import { tr } from '../lib/i18n';
 import { audioItems, audioLocked, changeAudioRate, writeAudio, type AudioItem } from '../lib/audio-edit';
 import { levelAt, setVolumeKey } from '../lib/audio-envelope';

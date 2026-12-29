@@ -4,7 +4,11 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { productName, version } from '../../tauri.conf.json';
 import { DockviewReact, themeDark, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps, type SerializedDockview } from 'dockview-react';
 import type { MaterialIconName } from '../lib/material-icons.ts';
-import { refreshPreview, runEditorCommand, selectCamera, showAnnotations, message as notify } from '../app.ts';
+import { message as notify } from '../app/dom.ts';
+import { selectCamera } from '../app/selection.ts';
+import { refreshPreview } from '../app/transport.ts';
+import { showAnnotations } from '../app/annotations.ts';
+import { runEditorCommand } from '../app/commands.ts';
 import { useEditor } from './store';
 import { TimelinePanel } from './timeline';
 import { Inspector } from './inspector';

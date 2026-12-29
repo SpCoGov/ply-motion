@@ -1,6 +1,6 @@
 import { tr } from '../lib/i18n.ts';
 import { useEffect, useRef, useState } from 'react';
-import { editProject } from '../app.ts';
+import { editProject } from '../app/edits.ts';
 import { changeAudioRate, writeAudio, type AudioItem } from '../lib/audio-edit.ts';
 import { fadeAt, fadePoints, levelAt, setVolumeKey, toDb } from '../lib/audio-envelope.ts';
 import type { AudioEnvelope } from '../lib/types.ts';

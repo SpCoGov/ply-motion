@@ -66,7 +66,7 @@ function keys(node) {
 test('web UI calls and static templates use existing keys with named parameters, without inline fallback strings', () => {
   const en = catalog('web', 'en');
   const used = new Set();
-  for (const file of globSync(['web/app.ts', 'web/editor/**/*.{ts,tsx}', 'web/lib/**/*.ts', 'web/legacy.html'])) {
+  for (const file of globSync(['web/app.ts', 'web/app/**/*.ts', 'web/editor/**/*.{ts,tsx}', 'web/lib/**/*.ts', 'web/legacy.html'])) {
     const source = read(file);
     function check(key, supplied, start) {
       const hint = file + ':' + source.slice(0, start).split('\n').length + ' ' + key;

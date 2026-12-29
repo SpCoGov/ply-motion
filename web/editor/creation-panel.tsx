@@ -1,7 +1,9 @@
 import { tr } from '../lib/i18n.ts';
 import { useState } from 'react';
 import { ColorField } from './ui/color-field';
-import { editProject, openOverlay, setOutputSize } from '../app.ts';
+import { openOverlay } from '../app/annotations.ts';
+import { editProject } from '../app/edits.ts';
+import { setOutputSize } from '../app/video-export.ts';
 import { assignBoardStyle, boardSquareStyle } from '../lib/assets';
 import { COMPOSITION } from '../lib/creation.ts';
 import { properties, trackState } from '../lib/editing.ts';

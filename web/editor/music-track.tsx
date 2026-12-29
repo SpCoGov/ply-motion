@@ -1,6 +1,10 @@
 import { tr, locale } from '../lib/i18n.ts';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { deleteTimelineSelection, editProject, message, runEditorCommand, seekTime, selectAudioItem } from '../app.ts';
+import { message } from '../app/dom.ts';
+import { selectAudioItem } from '../app/selection.ts';
+import { seekTime } from '../app/transport.ts';
+import { deleteTimelineSelection, editProject } from '../app/edits.ts';
+import { runEditorCommand } from '../app/commands.ts';
 import { mutedAudioTracks } from '../lib/project.ts';
 import { storeAsset } from '../lib/assets.ts';
 import type { SoundBuffers } from '../lib/audio.ts';

@@ -2,7 +2,14 @@ import { isLocale, languageName, languagePreference, setLanguagePreference, subs
 import { rippleScopes, type RippleScope } from '../lib/sequence-ripple';
 import { useRef, useSyncExternalStore } from 'react';
 import { productName, version } from '../../tauri.conf.json';
-import { analyze, deleteTimelineSelection, flipBoard, message, openPgnImport, openPremiereExport, openVideoExport, organizeProjectAssets, runEditorCommand, setFollow } from '../app';
+import { message } from '../app/dom.ts';
+import { setFollow } from '../app/selection.ts';
+import { deleteTimelineSelection } from '../app/edits.ts';
+import { analyze } from '../app/analysis.ts';
+import { openPremiereExport, openVideoExport } from '../app/video-export.ts';
+import { organizeProjectAssets } from '../app/project-files.ts';
+import { openPgnImport } from '../app/pgn-import.ts';
+import { flipBoard, runEditorCommand } from '../app/commands.ts';
 import { openComponents } from '../lib/components';
 import { trackState } from '../lib/editing';
 import type { MaterialIconName } from '../lib/material-icons';

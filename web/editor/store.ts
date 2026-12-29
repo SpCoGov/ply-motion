@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { IDockviewPanelProps } from 'dockview-react';
 import { create } from 'zustand';
-import { editorSnapshot, subscribeEditor } from '../app.ts';
+import { editorSnapshot, subscribeEditor } from '../app/session.ts';
 export type { Easing, Keyframe, SceneObject, Clip } from '../lib/types.ts';
 type Snapshot = ReturnType<typeof editorSnapshot>;
 export const useEditor = create<Snapshot>(() => editorSnapshot());

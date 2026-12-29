@@ -1,7 +1,9 @@
 import { tr } from '../lib/i18n.ts';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { IDockviewPanelProps } from 'dockview-react';
-import { editProject, finishEdit, selectPropertySource, viewAnnotation } from '../app.ts';
+import { selectPropertySource } from '../app/selection.ts';
+import { viewAnnotation } from '../app/transport.ts';
+import { editProject, finishEdit } from '../app/edits.ts';
 import { effectTrack, properties, propertyTrack, trackState } from '../lib/editing.ts';
 import { layerOrder, nagKey } from '../lib/layers.ts';
 import { nagImage } from '../lib/glyphs.ts';

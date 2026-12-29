@@ -1,7 +1,10 @@
 import { tr } from '../lib/i18n.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { beginEdit, editProject, finishEdit, openAnnotations, openOverlay, selectVisualLayers, scheduleDrag, seekTime, selectTimelineItems, setFollow } from '../app.ts';
+import { selectVisualLayers, selectTimelineItems, setFollow } from '../app/selection.ts';
+import { seekTime } from '../app/transport.ts';
+import { openAnnotations, openOverlay } from '../app/annotations.ts';
+import { beginEdit, editProject, finishEdit, scheduleDrag } from '../app/edits.ts';
 import { annotationTrack, dragAnnotation, dropVisualBar, insertVisualRow, moveVisualBar, setAnnotationRange,
   type AnnotationBar, type AnnotationEdge, type AnnotationRange, type VisualTrack } from '../lib/annotation-track.ts';
 import { cleanAssets } from '../lib/assets.ts';

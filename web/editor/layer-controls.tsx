@@ -1,6 +1,7 @@
 import { tr } from '../lib/i18n.ts';
 import { useRef, useState } from 'react';
-import { editProject, openOverlay } from '../app.ts';
+import { openOverlay } from '../app/annotations.ts';
+import { editProject } from '../app/edits.ts';
 import type { AnnotationBar, VisualTrack } from '../lib/annotation-track.ts';
 import { IMAGE_ACCEPT } from '../lib/assets.ts';
 import { newOverlay } from '../lib/creation.ts';

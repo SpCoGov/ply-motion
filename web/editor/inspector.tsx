@@ -1,7 +1,8 @@
 import { tr } from '../lib/i18n.ts';
 import { AudioLevelField } from './audio-controls';
 import { useEffect, useState } from 'react';
-import { finishEdit, editProject, selectPropertySource, clearDirectorOverride } from '../app.ts';
+import { selectPropertySource } from '../app/selection.ts';
+import { finishEdit, editProject, clearDirectorOverride } from '../app/edits.ts';
 import { properties, editable, trackState, effectTrack, clipTrack, propertyTrack } from '../lib/editing.ts';
 import type { IDockviewPanelProps } from 'dockview-react';
 import { useEditor, type SceneObject } from './store';

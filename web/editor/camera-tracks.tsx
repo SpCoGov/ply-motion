@@ -1,6 +1,8 @@
 import { tr } from '../lib/i18n.ts';
 import { useEffect, useMemo, useRef } from 'react';
-import { beginEdit, editProject, scheduleDrag, finishEdit, seekTime, selectCamera, setFollow, selectBeat, deleteTimelineSelection } from '../app.ts';
+import { selectCamera, setFollow, selectBeat } from '../app/selection.ts';
+import { seekTime } from '../app/transport.ts';
+import { beginEdit, editProject, scheduleDrag, finishEdit, deleteTimelineSelection } from '../app/edits.ts';
 import type { Edits, Project } from '../lib/types.ts';
 import { trackState } from '../lib/editing.ts';
 import { CAMERA_DEFAULT, resolveCamera } from '../lib/camera-beats.ts';

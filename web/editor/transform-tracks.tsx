@@ -1,7 +1,9 @@
 import { tr, localizedTable } from '../lib/i18n.ts';
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { IDockviewPanelProps } from 'dockview-react';
-import { beginEdit, finishEdit, editProject, editVisual, selectKey, setAutoKey, seekTime } from '../app.ts';
+import { selectKey, setAutoKey } from '../app/selection.ts';
+import { seekTime } from '../app/transport.ts';
+import { beginEdit, finishEdit, editProject, editVisual } from '../app/edits.ts';
 import { properties, sampleTrack, trackIndex, trackVelocity, positionEasing, velocityEasing, trackState, effectTrack, propertyTrack } from '../lib/editing.ts';
 import { snapTime } from '../lib/playback.ts';
 import type { MotionAxis, Overlay } from '../lib/types.ts';

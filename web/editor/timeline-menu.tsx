@@ -1,9 +1,11 @@
 import { tr } from '../lib/i18n.ts';
 import type { MouseEvent, ReactNode } from 'react';
-import {
-  addBeat, copyClips, deleteTimelineSelection, editProject, openAnnotations, seekTime, selectKey, selectObject,
-  changeWorkArea, playWorkArea, selectBeat, selectTimelineItems, setWorkPoint, undoEdit,
-} from '../app.ts';
+import { selectKey, selectObject, selectBeat, selectTimelineItems } from '../app/selection.ts';
+import { seekTime, playWorkArea } from '../app/transport.ts';
+import { openAnnotations } from '../app/annotations.ts';
+import { copyClips, deleteTimelineSelection, editProject } from '../app/edits.ts';
+import { addBeat, changeWorkArea, setWorkPoint } from '../app/timeline-marks.ts';
+import { undoEdit } from '../app/loaded-project.ts';
 import { audioItems, audioLocked } from '../lib/audio-edit.ts';
 import { copyable, editable, effectTrack, propertyTrack, removable, trackState } from '../lib/editing.ts';
 import { motionTargetAt, writePropertyTracks, type PropertyTarget } from '../lib/object-properties.ts';

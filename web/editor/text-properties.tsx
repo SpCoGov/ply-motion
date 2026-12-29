@@ -1,6 +1,7 @@
 import { tr } from '../lib/i18n.ts';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { editProject, undoEdit } from '../app.ts';
+import { editProject } from '../app/edits.ts';
+import { undoEdit } from '../app/loaded-project.ts';
 import { baseFormat, formattedRanges, formatRange, formatText, replaceText } from '../lib/text-format.ts';
 import type { Overlay, TextFormat, TextRange } from '../lib/types.ts';
 import { Button } from './ui/button';

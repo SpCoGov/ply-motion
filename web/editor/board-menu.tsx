@@ -2,10 +2,13 @@ import { openAnimations, basicAnimations } from './animation-actions';
 import { tr } from '../lib/i18n.ts';
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import {
-  boardItemAt, editProject, flipBoard, message, openAnnotations, regenerateAnimation, replayMoveAt,
-  selectBoardItem, selectMove, selectMoveRange, selectObject, viewAnnotation,
-} from '../app.ts';
+import { message } from '../app/dom.ts';
+import { selectMoveRange, selectObject } from '../app/selection.ts';
+import { replayMoveAt, selectMove, viewAnnotation } from '../app/transport.ts';
+import { openAnnotations } from '../app/annotations.ts';
+import { editProject, regenerateAnimation } from '../app/edits.ts';
+import { flipBoard } from '../app/commands.ts';
+import { boardItemAt, selectBoardItem } from '../app/board-picking.ts';
 import { editAnnotations } from '../lib/annotations.ts';
 import { IMAGE_ACCEPT, importMedia } from '../lib/assets.ts';
 import { effectTrack, trackState } from '../lib/editing.ts';

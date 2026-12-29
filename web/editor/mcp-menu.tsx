@@ -1,6 +1,7 @@
 import { tr } from '../lib/i18n.ts';
 import { useEffect, useRef, useState } from 'react';
-import { executeMcpTool, message } from '../app.ts';
+import { message } from '../app/dom.ts';
+import { executeMcpTool } from '../app/mcp-tools.ts';
 import {
   allPermissions, clientConfig, completedActions, loadMcpSettings, mcpSettingsKey, permissionKeys, permissionLabels,
   readOnly, validPort, type McpPermissions, type McpSettings,

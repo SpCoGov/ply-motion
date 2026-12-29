@@ -1,5 +1,9 @@
 import { tr, locale } from '../lib/i18n.ts';
-import { clearOverlaySelection, editorSnapshot, getCurrentProject, openOverlay, subscribeEditor, seekTime, selectObject, stepPreviewFrame, togglePlaying } from '../app.ts';
+import { getCurrentProject } from '../app/state.ts';
+import { editorSnapshot, subscribeEditor } from '../app/session.ts';
+import { selectObject } from '../app/selection.ts';
+import { seekTime, stepPreviewFrame, togglePlaying } from '../app/transport.ts';
+import { clearOverlaySelection, openOverlay } from '../app/annotations.ts';
 import type { PreviewState } from './detached-preview';
 import { commitOverlayPose } from './overlay-actions';
 import { previewColor } from './ui/color-field';

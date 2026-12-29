@@ -1,6 +1,8 @@
 import { tr, localizedTable } from '../lib/i18n.ts';
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
-import { beginEdit, changeWorkArea, editProject, finishEdit, scheduleDrag, setWorkPoint, toggleLoop } from '../app';
+import { toggleLoop } from '../app/transport.ts';
+import { beginEdit, editProject, finishEdit, scheduleDrag } from '../app/edits.ts';
+import { changeWorkArea, setWorkPoint } from '../app/timeline-marks.ts';
 import { MAX_TIMELINE_MS } from '../lib/annotations';
 import { adjacentFrame, snapToBoundary } from '../lib/playback';
 import { ariaShortcut, shortcutHint } from '../lib/shortcuts';

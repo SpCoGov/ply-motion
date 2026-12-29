@@ -1,6 +1,7 @@
 import { tr } from '../lib/i18n.ts';
 import { useEffect, useRef, useState } from 'react';
-import { editProject, message } from '../app';
+import { message } from '../app/dom.ts';
+import { editProject } from '../app/edits.ts';
 import { MAX_TIMELINE_MS } from '../lib/annotations';
 import { prepareRipple } from '../lib/ripple';
 import { useEditor } from './store';

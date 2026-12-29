@@ -1,5 +1,7 @@
 import { create } from 'zustand';
-import { clearOverlaySelection, editProject, getCurrentProject, openOverlay } from '../app.ts';
+import { getCurrentProject } from '../app/state.ts';
+import { clearOverlaySelection, openOverlay } from '../app/annotations.ts';
+import { editProject } from '../app/edits.ts';
 import { commitPose, validPose, type OverlayPose } from '../lib/overlay-transform.ts';
 import type { Overlay } from '../lib/types.ts';
 import { overlayLocked, type SelectionActions } from './preview-selection';

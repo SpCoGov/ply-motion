@@ -1,6 +1,6 @@
 import { tr, localizedTable, locale } from '../lib/i18n.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { seekTime } from '../app.ts';
+import { seekTime } from '../app/transport.ts';
 import { PlayButton } from './play-button';
 import type { CameraPose } from '../lib/types.ts';
 import { useEditor } from './store';

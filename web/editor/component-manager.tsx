@@ -4,7 +4,7 @@ import { componentCatalog, componentKey, componentName, ffmpegName, isComponent,
   type Catalog, type ComponentEntry, type Kind } from '../lib/components';
 import { addEngine, engineSnapshot, selectEngine, subscribeEngine, syncInstalledEngines } from '../lib/engine-manager';
 import { getFfmpegPath, saveFfmpegPath } from '../lib/video';
-import { message } from '../app';
+import { message } from '../app/dom.ts';
 import { Button } from './ui/button';
 import { MaterialIcon } from './ui/material-icon';
 import { SaveDialogActions } from './ui/dialog-actions';

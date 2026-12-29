@@ -1,6 +1,6 @@
 import { tr } from '../lib/i18n.ts';
 import type { PointerEvent, ReactNode } from 'react';
-import { seekTime } from '../app.ts';
+import { seekTime } from '../app/transport.ts';
 import { snapTime } from '../lib/playback.ts';
 import { Button } from './ui/button';
 import { KeyframeIcon } from './ui/keyframe-icon';

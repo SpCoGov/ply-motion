@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
-import { editProject, getCurrentProject, openAnnotations } from '../app';
+import { getCurrentProject } from '../app/state.ts';
+import { openAnnotations } from '../app/annotations.ts';
+import { editProject } from '../app/edits.ts';
 import { tr } from '../lib/i18n';
 import { switchContext, switchBatch, applySwitchBatch } from '../lib/effect-batch';
 import { enabled, switchIds } from '../lib/effect-switches';

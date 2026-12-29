@@ -1,7 +1,7 @@
 import { tr } from '../lib/i18n.ts';
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { engineSnapshot, subscribeEngine, currentEngineProfile, readyEngine, selectEngine, addEngine, restartEngine, saveEngineSettings } from '../lib/engine-manager.ts';
-import { cancelEngineAnalysis } from '../app.ts';
+import { cancelEngineAnalysis } from '../app/analysis.ts';
 import { Button } from './ui/button';
 import { SaveDialogActions } from './ui/dialog-actions';
 import { DropdownSubmenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from './ui/dropdown-menu';
