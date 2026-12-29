@@ -210,24 +210,3 @@ export function explainMove(mv: Move, before: EngineNode, after: EngineNode): Mo
   return detectMissed(mv, before);
 }
 
-// One line per side, only when a single motif dominates that side's mistakes --
-// the same grouping the cross-game report will need later. Silent when there is
-// no clear pattern.
-export function rollup(moves: Move[], color: Color) {
-  const mine = moves.filter((m) => m.color === color && m.motif);
-  if (mine.length < 2) return null;
-  const by: Record<string, number> = {};
-  for (const m of mine) by[m.motif!.kind] = (by[m.motif!.kind] || 0) + 1;
-  const top = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
-  if (top[1] < 2 || top[1] / mine.length < 0.5) return null;
-  const count = top[1], total = mine.length;
-  switch (top[0]) {
-    case 'hung-piece': return tr('motif.summaryHung', { count, total });
-    case 'losing-exchange': return tr('motif.summaryExchange', { count, total });
-    case 'fork': return tr('motif.summaryFork', { count, total });
-    case 'allowed-mate': return tr('motif.summaryAllowedMate', { count, total });
-    case 'missed-material': return tr('motif.summaryMaterial', { count, total });
-    case 'missed-mate': return tr('motif.summaryMissedMate', { count, total });
-    default: return null;
-  }
-}

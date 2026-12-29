@@ -1,6 +1,6 @@
 import { effectEnabled } from './effect-switches.ts';
 import { tr, localizedTable } from './i18n.ts';
-import type { BoardElement, Project, Move, SceneOptions, Scene, AnimationEvent, AnimationPlan, RelationStep, TimelineOptions, Color, OutcomeMarker, Motion, Segment } from './types.ts';
+import type { BoardElement, Project, Move, SceneOptions, Scene, AnimationEvent, AnimationPlan, RelationStep, Color, OutcomeMarker, Motion, Segment } from './types.ts';
 import { layerOrder, nagKey } from './layers.ts';
 import { timeMap } from './playback.ts';
 import { Chess } from '../vendor/chess.ts';
@@ -9,7 +9,7 @@ import { glyphSvg, statusGlyph, tacticGlyph } from './glyphs.ts';
 import { outcomeMarkers } from './game.ts';
 import { nagColor } from './nags.ts';
 import { addSquareMarks, spanningAnnotations, type SpanningAnnotations, attachPaint, keepHighlight, moveHighlights, stylePath, type PaintSampler } from './annotation-paint.ts';
-import { buildAnimationPlan, kingFallFrames, nagFrames, timelineTime, HIGHLIGHT_FADE_MS, NAG_ENTER_MS, NAG_RING_MS, NAG_EXIT_MS } from './animation-plan.ts';
+import { buildAnimationPlan, kingFallFrames, nagFrames, HIGHLIGHT_FADE_MS, NAG_ENTER_MS, NAG_RING_MS, NAG_EXIT_MS } from './animation-plan.ts';
 import { cssEasing, editedProject, effectTrack, propertyTrack, trackState } from './editing.ts';
 import { motionFrames, motionKeyframes, motionEasing, sampleMotion } from './motion-keyframes.ts';
 import { nagExitFrames, NAG_PARTICLE_PREFIX } from './nag-presets.ts';
@@ -20,25 +20,6 @@ const partLabels: Record<string, string> = localizedTable(() => ({
   'nag-halo': tr('effect.halo'), 'nag-ring': tr('effect.ring'),
   'move-highlight': tr('effect.highlight'), 'relation-flash': tr('annotation.path'),
 }));
-
-// One clock for every primitive. Abort wakes the pending delay immediately.
-export async function runTimeline(events: AnimationEvent[], duration: number, { signal, dispatch, now = () => performance.now() }: TimelineOptions) {
-  if (signal?.aborted) return false;
-  const start = now();
-  let timer: ReturnType<typeof setTimeout> | undefined, wake: (() => void) | undefined;
-  const abort = () => { clearTimeout(timer); wake?.(); };
-  signal?.addEventListener('abort', abort, { once: true });
-  try {
-    for (const event of [...events, { at: duration, type: 'complete' as const }]) {
-      if (signal?.aborted) return false;
-      const delay = event.at - (now() - start);
-      if (delay > 0) await new Promise<void>(resolve => { wake = resolve; timer = setTimeout(resolve, delay); });
-      if (signal?.aborted) return false;
-      dispatch(event);
-    }
-    return true;
-  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
-}
 
 // Build once per move. DOM lifetimes are reversible, including captures and promotion.
 export function createMoveScene(board: BoardElement, move: Move, options: SceneOptions = {}): Scene {
@@ -542,47 +523,4 @@ export function createSequenceScene(board: BoardElement, plans: AnimationPlan[],
       dispose() { for (const layer of layers) { layer.scene.dispose(); for (const { el } of layer.nodes) el.remove(); } },
     };
   } catch (error) { for (const layer of layers) layer.scene.dispose(); throw error; }
-}
-
-export function animationPhase(plan: AnimationPlan, time: number) {
-  let phase = tr('animation.previousPosition');
-  for (const event of plan.events) {
-    if (event.at > time) break;
-    if (event.hidden) continue;
-    const r = event.relation;
-    phase = ({ target: tr('animation.targetCue'), move: tr('chess.move'), land: tr('effect.landing'), check: plan.mate ? tr('chess.mate') : tr('chess.check'),
-      'nag-exit': tr('animation.finish'), result: tr('effect.result'), 'king-fall': tr('effect.kingFall'), winner: tr('chess.win') } as Record<string, string>)[event.type] || (event.type === 'relation'
-        ? r!.kind === 'defense' ? tr('animation.defense') : tr('animation.attack') : phase);
-  }
-  return phase;
-}
-
-// Existing offline frame driver and standalone demos share the same sampled scene.
-// The editor owns its RAF clock and samples createMoveScene() directly.
-export async function animateMove(board: BoardElement, move: Move, options: SceneOptions = {}) {
-  const { flip = false, chesscom = false, outcome = null, signal, onLand = () => {}, onEvaluation = () => {}, onPhase = (_phase: string) => {} } = options;
-  const speed = Math.min(2, Math.max(.5, Number(options.speed) || 1));
-  const plan = options.plan || buildAnimationPlan(move, { outcome });
-  const finalOptions = { flip, chesscom, lastMove: move, project: options.project, outcomeBadges: outcomeMarkers(plan.outcome, move.fenAfter)
-    .filter(m => effectEnabled(options.project,move.ply,m.icon === 'win' ? 'winner' : 'result')),
-    kingFallen: plan.events.some(e => e.type === 'king-fall' && !e.hidden) };
-  if (signal?.aborted) return false;
-  if (options.reduced || typeof board.animate !== 'function') {
-    renderBoard(board, move.fenAfter, finalOptions); onLand(); onEvaluation(); onPhase(tr('animation.static'));
-    return runTimeline([], Math.max(350, 700 / speed), { signal, dispatch() {} });
-  }
-  const scene = createMoveScene(board, move, { ...options, plan });
-  const start = performance.now();
-  const timer = options.timeline ? null : setInterval(() => scene.seek(performance.now() - start), 16);
-  try {
-    return await (options.timeline || runTimeline)(plan.events.map(event => ({ ...event, at: timelineTime(event.at, speed) })), timelineTime(plan.duration, speed), {
-      signal, seek: (time: number) => scene.seek(time), dispatch(event: AnimationEvent) {
-        scene.seek(event.at); onPhase(animationPhase(plan, event.at * speed));
-        if (event.type === 'land') { onLand(); onEvaluation(); }
-      },
-    });
-  } finally {
-    if (timer !== null) clearInterval(timer); scene.dispose();
-    if (!signal?.aborted) renderBoard(board, move.fenAfter, finalOptions);
-  }
 }

@@ -1,5 +1,5 @@
 import { tr, localizedTable } from './i18n.ts';
-import type { Move, AnalyzedMove, Review, ClassId, Color, Phase, EngineNode, Evaluation, ReviewEngine, SearchOptions, PieceSymbol, Square } from './types.ts';
+import type { Move, AnalyzedMove, Review, ClassId, Color, Phase, EngineNode, Evaluation, ReviewEngine, SearchOptions, Square } from './types.ts';
 // Adapted from Barabosik/chess-analyzer @ b89cbf1 (GPL-3.0). See THIRD_PARTY.md.
 // Full-game review: runs the engine over every position, classifies each move,
 // and estimates per-side accuracy. CP/mate are White's POV; expected scores are the mover's POV.
@@ -31,16 +31,6 @@ const BOOK_MAX_LOSS = 0.05; // expected points
 // A Brilliant must hand over at least this much material on net, having offered a
 // piece (>= 3 points) to do it. See the sacrifice test for why both halves matter.
 const SAC_MIN_GIVEN = 1;
-// The deepest named opening the game reached.
-export function detectOpening(moves: Move[]) {
-  let last = null;
-  for (let i = 0; i < moves.length && i < 30; i++) {
-    const e = bookLookup(moves[i].fenBefore, moves[i].uci);
-    if (e) last = e;
-  }
-  return last;
-}
-
 // Classification metadata. The shared NAG palette supplies the icons.
 export const CLASSES: Record<ClassId, { label: string; v: string }> = localizedTable(() => ({
   brilliant:  { label: tr('review.classBrilliant'), v: "--brilliant" },

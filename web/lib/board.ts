@@ -1,5 +1,5 @@
 import { effectEnabled } from './effect-switches.ts';
-import type { Color, Move, NagId, OutcomeMarker, BoardElement, Project, PieceKey } from './types.ts';
+import type { Move, NagId, OutcomeMarker, BoardElement, Project, PieceKey } from './types.ts';
 import { pieceName } from './chess-labels.ts';
 import { nagKey } from './layers.ts';
 import { configuredAsset, boardSquareStyle } from './assets.ts';

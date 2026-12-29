@@ -157,11 +157,9 @@ export type VideoSettings = { width: number; height: number; fps: number; crf: n
 export type Output = VideoSettings & { flip: boolean };
 export type Asset = { id: string; kind: string; source: { kind: 'builtin'; id: string } | { kind: 'relative'; path: string } | { kind: 'embedded'; name: string; data: string; durationMs?: number } };
 export type Project = { schemaVersion: number; director: Director; pgn: string; analysis: { engine: string; depth: number; settings?: EngineSettings; review: Review } | null; objects: SceneObject[]; segments: Segment[]; clips: Clip[]; edits: Edits; assets: Asset[]; output: Output };
-export type TimelineOptions = { signal?: AbortSignal; dispatch: (event: AnimationEvent) => void; seek?: (time: number) => void; now?: () => number };
-export type TimelineDriver = (events: AnimationEvent[], duration: number, options: TimelineOptions) => Promise<boolean>;
 export type Scene = { seek: (time: number) => void; dispose: () => void; motions: Motion[] };
 export type BoardElement = HTMLElement & { animationOwner?: object };
-export type SceneOptions = { flip?: boolean; chesscom?: boolean; project?: Project; outcome?: Outcome | null; identity?: Segment | null; speed?: number; plan?: AnimationPlan | null; previousMove?: Move | null; signal?: AbortSignal; reduced?: boolean; timeline?: TimelineDriver; onLand?: () => void; onEvaluation?: () => void; onPhase?: (phase: string) => void };
+export type SceneOptions = { flip?: boolean; chesscom?: boolean; project?: Project; outcome?: Outcome | null; identity?: Segment | null; speed?: number; plan?: AnimationPlan | null; previousMove?: Move | null };
 
 declare global {
   interface Window {

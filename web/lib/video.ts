@@ -1,6 +1,6 @@
 import { boardGrid, gridFills, paintNode, paintTransform } from './board-paint.ts';
 import { tr } from './i18n.ts';
-import type { Move, Game, Outcome, VideoSettings, AnimationPlan, TimelineDriver, BoardElement, Project, Scene, SoundCue, NagId } from './types.ts';
+import type { Move, Game, Outcome, VideoSettings, AnimationPlan, BoardElement, Project, Scene, SoundCue, NagId } from './types.ts';
 export type VideoSchedule = ReturnType<typeof videoSchedule>;
 export type VideoExportMetrics = { fps: number; speed: number; remainingSeconds: number | null };
 import { createSequenceScene } from './animation.ts';
@@ -60,28 +60,6 @@ export function exportMetrics(done: number, total: number, elapsedMs: number, vi
   if (done <= 0 || elapsedMs <= 0 || !Number.isFinite(elapsedMs)) return null;
   const fps = done * 1000 / elapsedMs;
   return { fps, speed: fps / videoFps, remainingSeconds: Math.max(0, total - done) / fps };
-}
-
-// A single frame grid spans the whole game. Slow rendering never drops frames
-// or changes the timing of a move, a path, a badge, or a sound.
-export function frameTimeline(fps: number, clock: { frame: number; elapsed: number }, capture: (frame: number) => Promise<unknown>): TimelineDriver {
-  return async (events, duration, { signal, dispatch, seek }) => {
-    let eventIndex = 0;
-    const advance = (time: number) => {
-      while (eventIndex < events.length && events[eventIndex].at <= time) dispatch(events[eventIndex++]);
-      seek!(time);
-    };
-    while (clock.frame * 1000 / fps < clock.elapsed + duration - 1e-7) {
-      signal?.throwIfAborted();
-      advance(clock.frame * 1000 / fps - clock.elapsed);
-      await capture(clock.frame);
-      clock.frame++;
-    }
-    signal?.throwIfAborted();
-    advance(duration);
-    clock.elapsed += duration;
-    return true;
-  };
 }
 
 export function pcmWave(samples: Float32Array | number[], sampleRate = 48000, right?: Float32Array) {

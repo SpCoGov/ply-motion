@@ -4,7 +4,7 @@ import { animationLockCheck, generateAnimations } from './animation-batch.ts';
 import { validateRules, type AnimationRule } from './animation-presets.ts';
 import { tr } from './i18n.ts';
 import { audioTrackIds, MUSIC, SFX } from './audio-envelope.ts';
-import type { Game, Move, Project, SceneObject, Segment, Clip, AnimationPlan, AnimationEvent, Review, EngineSettings, Output, Asset, Relation, RelationStep, ClassId, Color, Effect, AnalyzedMove, SoundCue, Director } from './types.ts';
+import type { Game, Move, Project, SceneObject, Segment, Clip, AnimationPlan, AnimationEvent, Review, EngineSettings, Output, Asset, Relation, RelationStep, Effect, AnalyzedMove, SoundCue, Director } from './types.ts';
 type Identity = Omit<Segment, 'durationMs' | 'snapshot'>;
 import { Chess } from '../vendor/chess.ts';
 import { parsePgn } from './game.ts';
