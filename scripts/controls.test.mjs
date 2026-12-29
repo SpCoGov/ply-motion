@@ -146,7 +146,8 @@ test('migrate the old camera tab into Properties and keep music independently do
   await check();
   await openMenu(page, '工作区');
   await page.getByRole('menuitem', { name: '删除布局', exact: true }).hover();
-  await page.getByRole('menuitem', { name: '旧版布局', exact: true }).last().click();
+  // The first item with this name loads the layout. The one in the submenu appears after a short hover.
+  await page.getByRole('menuitem', { name: '旧版布局', exact: true }).nth(1).click();
   await page.waitForFunction(k => localStorage.getItem(k + ':旧版布局') === null, key);
   await openMenu(page, '工作区');
   await page.getByRole('menuitem', { name: '重置工作区', exact: true }).waitFor();

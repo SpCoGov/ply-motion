@@ -247,7 +247,12 @@ test('docked, detached and dialog previews match the final PNG sent for encoding
   await menu(page, '工程', '导出视频…');
   const dialog = await capture(page, '#videoPreview canvas');
   await page.locator('#startVideo').click();
-  await page.waitForFunction(() => document.querySelector('#videoStatus').textContent.includes('mock.mp4'));
+  // Encoding PNG frames can take longer than the normal UI action timeout on software GPUs.
+  await page.waitForFunction(() => {
+    const status = document.querySelector('#videoStatus');
+    return status.classList.contains('error') || status.textContent.includes('mock.mp4');
+  }, undefined, { timeout: 60000 });
+  assert.match(await page.locator('#videoStatus').textContent(), /mock\.mp4/);
   const matches = await page.evaluate(async images => {
     async function pixels(data) {
       const blob = typeof data === 'string' ? await (await fetch(data)).blob() : new Blob([data], { type: 'image/png' });
