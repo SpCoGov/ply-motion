@@ -1,10 +1,11 @@
+import { tr, localizedTable } from './i18n.ts';
 import type { Easing, MotionEdit, MotionFrame, MovingPiece } from './types.ts';
 import { sqCR } from './board.ts';
 
-export const MOVE_PRESETS = {
-  glide: '轻盈滑行', dash: '蓄势冲刺', hop: '弧线跳跃',
-  spin: '旋转一周落位', reverse: '反向旋转落位',
-};
+export const MOVE_PRESETS = localizedTable(() => ({
+  glide: tr('preset.glide'), dash: tr('preset.dash'), hop: tr('preset.leap'),
+  spin: tr('preset.spin'), reverse: tr('preset.reverseSpin'),
+}));
 export type MovePreset = keyof typeof MOVE_PRESETS;
 
 export function movePreset(preset: MovePreset, piece: Pick<MovingPiece, 'from' | 'to'>): MotionEdit {

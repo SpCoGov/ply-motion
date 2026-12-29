@@ -1,24 +1,20 @@
-# 图标来源与映射
+# 棋盘标注图标
 
-以下 25 个 SVG 从用户提供的 `D:/ply-motion/svg-extracted/svg/` 原样复制。应用只读取本目录，不读取提取目录；未使用的 SVG 没有复制。原文件名便于核对，`web/lib/glyphs.ts` 负责语义映射。
+应用只使用下表中的 30 个 SVG。原始文件来自用户提供的素材，可在仓库提交 `3e836d34c92b` 的 `svg-extracted/svg/` 中核对。`web/lib/glyphs.ts` 中的 `NAG_ICONS` 决定侧栏、展开窗口、棋盘、步序、预览、导出及桌面包使用的图标，按从左到右、从上到下排列。文件名均以 `.svg` 结尾。
 
-| 用途 | 文件 |
-| --- | --- |
-| Brilliant / Great / Best | 013-Brilliant / 027-great_find / 010-best |
-| Excellent / Good / Forced | 023-excellent / 029-good / 028-forced |
-| Book / Inaccuracy / Mistake | 012-book / 030-inaccuracy / 034-mistake |
-| Miss（红色叉号） / Blunder | 064-_jt / 011-blunder |
-| 获胜（白 / 黑） | 046-winner-white / 045-winner |
-| 落败（白 / 黑） | 020-defeat_white / 019-defeat_black |
-| 将死（白 / 黑） | 015-checkmate_white / 014-checkmate_black |
-| 和棋（白 / 黑） | 022-draw_white / 021-draw_black |
-| 超时（白 / 黑） | 042-Mxe / 041-Axe |
-| 认输、弃局（白 / 黑） | 036-resign_white / 035-resign_black |
-| 重复局面 | 044-Ixe |
-| 分析器确认挂子 / 礼物 | 025-free_piece |
+| 第一排 | 第二排 | 第三排 |
+| --- | --- | --- |
+| 备选着法 · 009-alternative | 优秀 · 023-excellent | 认输 · 035-resign_black |
+| 最佳着 · 010-best | 快速获胜 · 024-fast_win | 尖锐局面 · 037-sharp |
+| 严重失误 · 011-blunder | 挂子 · 025-free_piece | 威胁 · 040-threat |
+| 理论着 · 012-book | 双向标记 · 026-exe | 超时 · 041-Axe |
+| 妙手 · 013-Brilliant | 关键着 · 027-great_find | 陷阱 · 043-tricky |
+| 将死 · 015-checkmate_white | 强制着 · 028-forced | 重复局面 · 044-Ixe |
+| 偏离 · 016-deviation | 好棋 · 029-good | 获胜 · 046-winner-white |
+| 关键局面 · 018-critical | 不精确 · 030-inaccuracy | 警告 · 048-warning |
+| 落败 · 020-defeat_white | 错失胜机 · 033-missed_win | 均势 · 049-equal |
+| 和棋 · 021-draw_black | 失误 · 034-mistake | 错失机会 · 064-_jt |
 
-文件名均以 `.svg` 结尾。当前终局仅使用获胜、落败、和棋图标；表中的将死、超时、认输、重复局面图标作为历史素材保留，软件不再使用它们区分终局原因。
+`$5` 使用「陷阱」，`$10`、`$11`、`$12` 使用「均势」。没有对应图标的编号保留在原始棋谱或旧工程数据中，界面和成片不显示编号。工程保留实际赛果和双方信息。源码目录中另存的 6 个旧版配色不加载、不打包。
 
-图像自带底色和阴影，使用完整图像，不额外叠加徽章底色。所有棋盘图标继续共用 `.badge` 的右上角位置和尺寸。
-
-素材为用户提供的提取文件，原始权利人和授权未在目录中明确标注；本项目 Apache-2.0 声明不重新授权这些素材，见根目录 `THIRD_PARTY.md`。
+素材为用户提供的提取文件，原始权利人和授权未在目录中明确标注。本项目 Apache-2.0 声明不重新授权这些素材，见根目录 `THIRD_PARTY.md`。

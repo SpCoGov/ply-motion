@@ -1,28 +1,66 @@
-import { useEffect, useRef, useState } from 'react';
+import { tr } from '../lib/i18n.ts';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CameraPose } from '../lib/types.ts';
-import { addBeatAtPlayhead, clearBeats, clearDirectorOverride, editProject, seekTime } from '../app.ts';
-import { CAMERA_DEFAULT, FOLLOW_FOCUS_DEFAULT, alignMovesToBeats, cameraPose, emptyCamera, focusCamera, putCameraKey, resolveCamera } from '../lib/camera-beats.ts';
-import { analyzeBeats } from './audio-beats';
-import { same } from '../lib/value.ts';
-import { assignMusic, changeMusicTiming, cloneEdits, importMedia } from '../lib/assets.ts';
-import { soundBuffers } from '../lib/audio.ts';
+import { getCurrentProject } from '../app/state.ts';
+import { selectShake } from '../app/selection.ts';
+import { seekTime } from '../app/transport.ts';
+import { clearDirectorOverride, editProject } from '../app/edits.ts';
+import { addBeatAtPlayhead, auditionBeat, clearBeats, jumpBeat } from '../app/timeline-marks.ts';
+import { CAMERA_DEFAULT, FOLLOW_FOCUS_DEFAULT, alignMovesToBeats, beatsFromTempo, cameraPose, emptyCamera, focusCamera, putCameraKey, resolveCamera } from '../lib/camera-beats.ts';
+import { ariaShortcut, shortcutHint } from '../lib/shortcuts';
+import { useShortcuts } from './shortcut-store';
+import { importEditorMedia, resetMusicImport, setMusicStatus, useMusicImport } from './media-import';
+import { assignMusic, changeMusicTiming, AUDIO_ACCEPT } from '../lib/assets.ts';
 import { trackState } from '../lib/editing.ts';
-import { useEditor } from './store';
+import type { IDockviewPanelProps } from 'dockview-react';
+import { useEditor, usePanelTime } from './store';
 import { Button } from './ui/button';
-import { NumberField } from './inspector';
+import { NumberField } from './ui/number-field';
+import { effectNames } from '../lib/chess-labels.ts';
+import { AudioLevelField } from './audio-controls';
 import { CameraKeyframes } from './camera-keyframes';
+import { MaterialIcon } from './ui/material-icon';
+import './camera-panel.css';
 
-export function CameraPanel() {
-  const project = useEditor(s => s.project), time = useEditor(s => s.timeMs), selected = useEditor(s => s.selectedObjectId), ply = useEditor(s => s.ply), game = useEditor(s => s.game);
+function Section({ title, info, hint, collapsed = false, children }: {
+  title: string; info?: string; hint?: string; collapsed?: boolean; children: ReactNode;
+}) {
+  return <details className="camera-section" open={!collapsed}>
+    <summary><MaterialIcon name="chevron_right" size={15} /><span>{title}</span>
+      {info && <small>{info}</small>}{hint && <small className="camera-collapsed-info">{hint}</small>}
+    </summary>
+    {children}
+  </details>;
+}
+
+// The editor stores milliseconds. Keep the existing drag speed and sub-millisecond trims.
+function SecondsField({ label, value, min = 0, max, step, disabled, change, cancel }: {
+  label: string; value: number; min?: number; max: number; step: number; disabled?: boolean;
+  change: (value: number) => void; cancel?: (value: number) => void;
+}) {
+  const toMs = (seconds: number) => Math.max(min, Math.min(max, Number((seconds * 1000).toFixed(6))));
+  return <span className="camera-unit"><NumberField label={label} value={value / 1000} min={min / 1000} max={max / 1000}
+    disabled={disabled} step={.001} dragStep={step / 1000} digits={value % 10 === 0 ? 2 : undefined}
+    change={v => change(toMs(v))} cancel={cancel && (v => cancel(toMs(v)))} />{tr('unit.seconds')}</span>;
+}
+
+function panelEdit(setStatus: (text: string) => void) {
+  return (change: Parameters<typeof editProject>[0], message = '') => setStatus(editProject(change) || message);
+}
+
+export function CameraPanel({ api }: IDockviewPanelProps) {
+  const game = useEditor(s => s.game);
+  const [status, setStatus] = useState('');
+  useEffect(() => setStatus(''), [game]);
+  const apply = panelEdit(setStatus);
+  const project = useEditor(s => s.project), time = usePanelTime(api), selected = useEditor(s => s.selectedObjectId), ply = useEditor(s => s.ply);
   const [draft, setDraft] = useState<CameraPose | null>(null), [square, setSquare] = useState('e4'), [travel, setTravel] = useState(500), [zoom, setZoom] = useState(1.8);
-  const [shakeDuration, setShakeDuration] = useState(350), [strength, setStrength] = useState(.12), [busy, setBusy] = useState(false), [status, setStatus] = useState('');
-  const input = useRef<HTMLInputElement>(null), detection = useRef<AbortController | null>(null);
-  const { camera, steps } = resolveCamera(project), music = project.edits.music, beats = project.edits.beats || [];
+  const [shakeDuration, setShakeDuration] = useState(350), [strength, setStrength] = useState(.12);
+  const { camera, steps } = resolveCamera(project);
+  const locked = trackState(project, 'camera').locked;
   const follow = project.edits.camera?.follow, following = !!follow?.enabled;
   const focusStep = steps.filter(s => s.startMs <= time + .0001).at(-1) || steps.find(s => s.durationMs > 0);
   const focusSetting = focusStep && (follow?.moves[focusStep.id] || FOLLOW_FOCUS_DEFAULT);
-  const locked = trackState(project, 'camera').locked, musicLocked = trackState(project, 'music').locked, beatsLocked = trackState(project, 'beats').locked;
-  const asset = project.edits.assets?.find(a => a.id === music?.assetId);
   const pose = draft || cameraPose(camera, time, false);
   useEffect(() => { if (draft) setDraft(null); }, [camera, time, game]);
   useEffect(() => {
@@ -30,102 +68,169 @@ export function CameraPanel() {
     const sq = Object.entries(ply ? segment?.after || {} : segment?.before || {}).find(([, id]) => id === selected)?.[0];
     if (sq) setSquare(sq);
   }, [selected, ply, project.pgn]);
-  useEffect(() => {
-    setBusy(false); setStatus('');
-    return () => { detection.current?.abort(); detection.current = null; };
-  }, [game]);
-  const apply = (change: Parameters<typeof editProject>[0], message = '') => { const error = editProject(change); setStatus(error || message); };
-  const analyzeMusic = async (file?: File) => {
-    detection.current?.abort();
-    const job = detection.current = new AbortController();
-    setBusy(true); setStatus('正在解码音乐并检测鼓点起音…');
-    try {
-      const media = file ? await importMedia(file, 'audio', 600000) : asset;
-      job.signal.throwIfAborted();
-      if (!media) throw new Error('请先导入音乐。');
-      const edits = cloneEdits(project.edits);
-      if (file) assignMusic(edits, media);
-      const buffers = await soundBuffers(new OfflineAudioContext(1, 1, 48000), false, job.signal, { ...project, edits });
-      const buffer = buffers[edits.music!.assetId];
-      if (!buffer) throw new Error('音乐解码结果不可用，请重新导入。');
-      const points = await analyzeBeats(buffer, job.signal);
-      const current = useEditor.getState();
-      if (job.signal.aborted || current.game !== game) return;
-      const latest = current.project.edits;
-      if (!same(latest.beats, project.edits.beats) || !same(latest.music, music) ||
-          !same(latest.assets?.find(a => a.id === music?.assetId), asset))
-        throw new Error('音乐或节拍已修改，请重新检测。');
-      let count = 0;
-      const error = editProject(e => {
-        if (file) assignMusic(e, media);
-        const music = e.music!;
-        e.beats = points.filter(t => t >= music.offsetMs && t < music.offsetMs + music.durationMs).map(t => t - music.offsetMs + music.startMs);
-        count = e.beats.length;
-      });
-      setStatus(error || `检测到 ${count} 个节拍候选。可在时间线上拖动修正，再点击自动卡点。`);
-    } catch (error) { if (!job.signal.aborted) setStatus(error instanceof Error ? error.message : String(error)); }
-    finally { if (detection.current === job) { detection.current = null; setBusy(false); } }
-  };
   const selectedKey = camera?.keys.find(k => Math.abs(k.time - time) < .001);
-  return <div className="panel-body camera-panel">
-    <h3>镜头</h3><p className="muted">在「面板 → 镜头预览」查看成片画面。镜头关键帧控制平移、推拉和旋转；对焦将指定格子移至画面中心。</p>
-    <div className="camera-fields camera-follow">
-      <label className="camera-follow-toggle"><input type="checkbox" aria-label="跟随走子自动对焦" checked={following} disabled={locked || !project.segments.length}
-        onChange={event => apply(e => { const cam = e.camera ||= emptyCamera(); (cam.follow ||= { enabled: false, moves: {} }).enabled = event.target.checked; })} />跟随走子自动对焦</label>
-      {following && focusStep && focusSetting && <>
-        <label>调整哪一步<select aria-label="自动对焦步序" value={focusStep.id} onChange={event => seekTime(steps.find(s => s.id === event.target.value)!.startMs)}>
-          {steps.map(s => <option key={s.id} value={s.id} disabled={!s.durationMs}>第 {s.ply} 步 · {game.moves[s.ply - 1]?.san} → {s.square}</option>)}
-        </select></label>
-        <label>本步对焦倍率<NumberField label="本步对焦倍率" value={focusSetting.scale} min={.25} max={8} step={.1} disabled={locked}
-          change={value => apply(e => { e.camera!.follow!.moves[focusStep.id] = { ...focusSetting, scale: value }; })} /></label>
-        <label>本步运镜时长 / ms<NumberField label="本步运镜时长" value={focusSetting.durationMs} min={1} max={60000} step={50} disabled={locked}
-          change={value => apply(e => { e.camera!.follow!.moves[focusStep.id] = { ...focusSetting, durationMs: value }; })} /></label>
-        <Button disabled={locked} title="将本步对焦倍率和运镜时长应用到全部走子" onClick={() => apply(e => {
-          for (const step of steps) e.camera!.follow!.moves[step.id] = { ...focusSetting };
-        }, `已将本步倍率和时长应用到全部 ${steps.length} 步，可撤销。`)}>应用到全部走子</Button>
-        <p className="muted">走子开始时转向落点，时长越短运镜越快；下一步开始前收尾。{focusStep.durationMs < focusSetting.durationMs && `本步实际运镜 ${Math.round(focusStep.durationMs)} ms。`}卡点和时序修改会自动跟随。关闭后恢复手动镜头。</p>
-      </>}
-    </div>
-    <CameraKeyframes pose={pose} change={(axis, value) => {
+  return <div id="camera-settings" className="panel-body inspector camera-panel camera-page" aria-label={tr('panel.camera')}>
+    <label className="camera-follow-toggle"><input type="checkbox" checked={following} disabled={locked || !project.segments.length}
+      onChange={event => apply(e => { const cam = e.camera ||= emptyCamera(); (cam.follow ||= { enabled: false, moves: {} }).enabled = event.target.checked; })} />{tr('camera.follow')}</label>
+    <CameraKeyframes time={time} pose={pose} change={(axis, value) => {
       if (selectedKey) apply(e => putCameraKey(e.camera!, { ...selectedKey, [axis]: value }));
       else setDraft({ ...pose, [axis]: value });
     }} record={() => apply(e => putCameraKey(e.camera ||= emptyCamera(), { ...pose, time, easing: selectedKey?.easing || [.25, .1, .25, 1] }))} />
-    <p className="muted">{following ? '下方显示自动生成的镜头关键帧，点击可定位；倍率和速度在上方逐步调整。' : '菱形记录整组镜头参数，拖动任一行会同步移动。点击选择后直接改值；空白时间改值后点 ◆ 记录。方向键微调，Delete 删除，Esc 取消拖动。'}</p>
-    <fieldset disabled={locked || following} hidden={following} className="camera-fields">
-      <label>到下一关键帧<select aria-label="镜头插值" value={selectedKey?.easing === 'linear' ? 'linear' : selectedKey?.easing === 'hold' ? 'hold' : 'smooth'}
+    {!following && <fieldset disabled={locked} className="camera-bar">
+      <label>{tr('camera.transition')}<select aria-label={tr('camera.interpolation')} title={tr('camera.toNextKey')} value={selectedKey?.easing === 'linear' ? 'linear' : selectedKey?.easing === 'hold' ? 'hold' : 'smooth'}
         onChange={event => apply(e => { const cam = e.camera ||= emptyCamera(); putCameraKey(cam, { ...pose, time, easing: event.target.value === 'smooth' ? [.25, .1, .25, 1] : event.target.value === 'hold' ? 'hold' : 'linear' }); })}>
-        <option value="smooth">平滑</option><option value="linear">匀速</option><option value="hold">切镜</option></select></label>
-      <div className="property-actions"><Button onClick={() => apply(e => putCameraKey(e.camera ||= emptyCamera(), { ...CAMERA_DEFAULT, time, easing: [.25, .1, .25, 1] }))}>回到全景</Button>
-        <Button disabled={!selectedKey} onClick={() => apply(e => { e.camera!.keys = e.camera!.keys.filter(k => k.time !== selectedKey!.time); })}>删除镜头关键帧</Button></div>
-      <label>对焦格子<input aria-label="对焦格子" value={square} maxLength={2} onChange={e => setSquare(e.target.value.toLowerCase())} /></label>
-      <label>运镜时长 / ms<NumberField label="运镜时长" value={travel} min={1} max={60000} step={50} change={setTravel} /></label>
-      <label>对焦倍率<NumberField label="对焦倍率" value={zoom} min={.25} max={8} step={.1} change={setZoom} /></label>
-      <Button disabled={!/^[a-h][1-8]$/.test(square)} onClick={() => apply(e => focusCamera(e.camera ||= emptyCamera(), time, travel, square, zoom))}>对焦</Button>
-    </fieldset>
-    <fieldset disabled={locked} className="camera-fields">
-      <label>震动时长 / ms<NumberField label="震动时长" value={shakeDuration} min={1} max={10000} step={25} change={setShakeDuration} /></label>
-      <label>震动幅度 / 格<NumberField label="震动幅度" value={strength} min={0} max={.5} step={.01} change={setStrength} /></label>
-      <Button onClick={() => apply(e => (e.camera ||= emptyCamera()).shakes.push({ id: crypto.randomUUID(), startMs: time, durationMs: shakeDuration, strength }))}>添加镜头震动</Button>
-    </fieldset>
-    <h3>音乐与自动卡点</h3>
-    <p className="muted">优先检测鼓点起音作为节拍候选，可拖动或增删修正。按 B 在播放头添加节拍，播放不中断。自动卡点保留动作时长和曲线，密集节拍允许不同棋子与提示动画重叠；同一棋子及吃子顺序有冲突时跳过该点。</p>
-    <div className="property-actions"><Button disabled={busy || musicLocked || beatsLocked} onClick={() => { input.current!.value = ''; input.current!.click(); }}>导入音乐并检测节拍</Button>
-      <Button disabled={busy || !music || beatsLocked} onClick={() => void analyzeMusic()}>重新检测节拍</Button>
-      {busy && <Button onClick={() => { detection.current?.abort(); setStatus('节拍检测已取消。'); }}>取消检测</Button>}</div>
-    <input ref={input} type="file" accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,.webm" hidden aria-label="导入卡点音乐" onChange={e => { if (e.target.files?.[0]) void analyzeMusic(e.target.files[0]); }} />
-    {music && <fieldset disabled={musicLocked || busy} className="camera-fields"><p>{asset?.source.kind === 'embedded' ? asset.source.name : '音乐'}</p>
-      <label>音乐起点 / ms<NumberField label="音乐起点" value={music.startMs} min={0} max={120000000 - music.durationMs} step={10} change={value => apply(e => changeMusicTiming(e, { startMs: value }))} /></label>
-      <label>素材起点 / ms<NumberField label="音乐素材起点" value={music.offsetMs} min={0} max={asset?.source.kind === 'embedded' ? asset.source.durationMs! - 1 : 0} step={10} change={value => apply(e => changeMusicTiming(e, { offsetMs: value }))} /></label>
-      <label>音乐时长 / ms<NumberField label="音乐时长" value={music.durationMs} min={1} max={Math.min(120000000 - music.startMs, asset?.source.kind === 'embedded' ? asset.source.durationMs! - music.offsetMs : 1)} step={100} change={value => apply(e => changeMusicTiming(e, { durationMs: value }))} /></label>
-      <label>音乐音量<NumberField label="音乐音量" value={music.volume} min={0} max={1} step={.05} change={value => apply(e => { e.music!.volume = value; })} /></label>
-      {(['fadeInMs', 'fadeOutMs'] as const).map(key => <label key={key}>{key === 'fadeInMs' ? '音乐淡入' : '音乐淡出'} / ms<NumberField label={key === 'fadeInMs' ? '音乐淡入' : '音乐淡出'} value={music[key] || 0} min={0} max={600000} step={50} change={value => apply(e => { e.music![key] = value; })} /></label>)}
-      <Button onClick={() => apply(e => assignMusic(e, null))}>移除音乐</Button>
+        <option value="smooth">{tr('easing.smooth')}</option><option value="linear">{tr('easing.constant')}</option><option value="hold">{tr('camera.cut')}</option></select></label>
+      <div className="camera-actions">
+        <Button icon="restart_alt" size="sm" variant="ghost" onClick={() => apply(e => putCameraKey(e.camera ||= emptyCamera(), { ...CAMERA_DEFAULT, time, easing: [.25, .1, .25, 1] }))}>{tr('camera.resetView')}</Button>
+        {selectedKey && <Button icon="delete" size="sm" variant="ghost" aria-label={tr('camera.deleteKey')}
+          onClick={() => apply(e => { e.camera!.keys = e.camera!.keys.filter(k => k.time !== selectedKey.time); })} />}
+      </div>
     </fieldset>}
-    <div className="property-actions"><Button disabled={beatsLocked} aria-keyshortcuts="B" title="在播放头添加节拍（B），播放不中断" onClick={() => setStatus(addBeatAtPlayhead() || '')}>在播放头添加节拍</Button>
-      <Button disabled={!beats.length || busy || beatsLocked} onClick={() => setStatus(clearBeats() || '已删除全部节拍，可撤销。')}>删除全部节拍</Button>
-      <Button disabled={!beats.length || busy} onClick={() => apply(e => Object.assign(e, alignMovesToBeats(useEditor.getState().project)), '走子已对齐可用节拍，动作速度与曲线保持原样。')}>自动卡点</Button></div>
-    <p className="muted">已标记 {beats.length} 个节拍。音乐轨位于时间线底部，可拖动片段移动、拖两端裁剪。移动音乐、修改节拍或裁剪后，请再次点击自动卡点。音乐支持 16 MB、10 分钟以内；导出时长包含音乐，请按需要裁剪尾部。</p>
-    <p role="status">{status}</p>
-    {!!project.edits.pending?.length && <details><summary>{project.edits.pending.length} 项未匹配的旧动画修改</summary>{project.edits.pending.map(c => <div className="camera-entry" key={c.id}><span>{c.effect}</span><Button onClick={() => clearDirectorOverride('pending', c.id)}>清除此项及副本</Button></div>)}</details>}
+    <Section title={following ? tr('camera.autofocus') : tr('camera.focus')} hint={following ? undefined : `${square} · ${zoom}×`}>
+      {following ? focusStep && focusSetting && <div className="camera-grid">
+        <label className="camera-wide">{tr('panel.moves')}<select aria-label={tr('camera.focusMove')} value={focusStep.id} onChange={event => seekTime(steps.find(s => s.id === event.target.value)!.startMs)}>
+          {steps.map(s => <option key={s.id} value={s.id} disabled={!s.durationMs}>{tr('camera.step', { ply: s.ply, san: game.moves[s.ply - 1]?.san, square: s.square })}</option>)}
+        </select></label>
+        <label>{tr('camera.stepZoom')}<span className="camera-unit"><NumberField label={tr('camera.stepFocus')} value={focusSetting.scale} min={.25} max={8} step={.1} disabled={locked}
+          change={value => apply(e => { e.camera!.follow!.moves[focusStep.id] = { ...focusSetting, scale: value }; })} />×</span></label>
+        <label>{tr('camera.travel')}<SecondsField disabled={locked} label={tr('camera.stepTravel')} value={focusSetting.durationMs} min={1} max={60000} step={50}
+          change={value => apply(e => { e.camera!.follow!.moves[focusStep.id] = { ...focusSetting, durationMs: value }; })} /></label>
+        {focusStep.durationMs < focusSetting.durationMs && <span className="muted">{tr('camera.actualTravel', { time: Number((focusStep.durationMs / 1000).toFixed(3)) })}</span>}
+        <div className="camera-actions camera-wide"><Button icon="swap_horiz" size="sm" disabled={locked} onClick={() => apply(e => {
+          for (const step of steps) e.camera!.follow!.moves[step.id] = { ...focusSetting };
+        }, tr('camera.applied', { count: steps.length }))}>{tr('camera.applyAll')}</Button></div>
+      </div> : <fieldset disabled={locked} className="camera-grid">
+        <label>{tr('path.target')}<input className="camera-square" aria-label={tr('camera.focusSquare')} value={square} maxLength={2} onChange={e => setSquare(e.target.value.toLowerCase())} /></label>
+        <label>{tr('camera.zoomFactor')}<span className="camera-unit"><NumberField label={tr('camera.focusZoom')} value={zoom} min={.25} max={8} step={.1} change={setZoom} cancel={setZoom} />×</span></label>
+        <label>{tr('camera.travel')}<SecondsField label={tr('camera.travel')} value={travel} min={1} max={60000} step={50} change={setTravel} cancel={setTravel} /></label>
+        <div className="camera-actions"><Button icon="visibility" variant="accent" size="sm" disabled={!/^[a-h][1-8]$/.test(square)}
+          onClick={() => apply(e => focusCamera(e.camera ||= emptyCamera(), time, travel, square, zoom))}>{tr('camera.focus')}</Button></div>
+      </fieldset>}
+    </Section>
+    <Section title={tr('camera.shake')} collapsed hint={tr('camera.shakeSummary', { duration: shakeDuration / 1000, strength })}>
+      <fieldset disabled={locked} className="camera-grid">
+        <label>{tr('timing.duration')}<SecondsField label={tr('camera.shakeDuration')} value={shakeDuration} min={1} max={10000} step={25} change={setShakeDuration} cancel={setShakeDuration} /></label>
+        <label>{tr('camera.strength')}<span className="camera-unit"><NumberField label={tr('camera.shakeStrength')} value={strength} min={0} max={.5} step={.01} change={setStrength} cancel={setStrength} />{tr('unit.square')}</span></label>
+        <div className="camera-actions camera-wide"><Button icon="add" size="sm" aria-label={tr('camera.addShake')} onClick={() => {
+          const id = crypto.randomUUID();
+          const error = editProject(e => { (e.camera ||= emptyCamera()).shakes.push({ id, startMs: time, durationMs: shakeDuration, strength }); });
+          if (error) setStatus(error); else selectShake(id);
+        }}>{tr('camera.addShakeShort')}</Button></div>
+      </fieldset>
+    </Section>
+    {status && <p role="status">{status}</p>}
+    {!!project.edits.pending?.length && <Section title={tr('camera.pendingEdits', { count: project.edits.pending.length })} collapsed>
+      {project.edits.pending.map(c => <div className="camera-entry" key={c.id}><span>{effectNames[c.effect]}</span><Button icon="delete" size="sm" onClick={() => clearDirectorOverride('pending', c.id)}>{tr('animation.clearCopies')}</Button></div>)}
+    </Section>}
+  </div>;
+}
+
+export function MusicPanel() {
+  const project = useEditor(s => s.project);
+  const game = useEditor(s => s.game);
+  const { job, mode, status } = useMusicImport();
+  const setStatus = setMusicStatus, apply = panelEdit(setMusicStatus), busy = !!job;
+  const input = useRef<HTMLInputElement>(null);
+  const keys = useShortcuts(s => s.bindings);
+  const [bpm, setBpm] = useState(120);
+  const [every, setEvery] = useState(1), [offsetMs, setOffset] = useState(0);
+  const [fromPlayhead, setFromPlayhead] = useState(false);
+  const music = project.edits.music, beats = project.edits.beats || [];
+  const musicLocked = trackState(project, music?.trackId ?? 'music').locked, beatsLocked = trackState(project, 'beats').locked;
+  const asset = project.edits.assets?.find(a => a.id === music?.assetId);
+  const source = asset?.source.kind === 'embedded' ? asset.source : undefined;
+  const tempo = useMemo(() => {
+    if (beats.length < 4) return;
+    const gaps = beats.slice(1).map((t, i) => t - beats[i]).sort((a, b) => a - b);
+    const median = gaps[Math.floor(gaps.length / 2)];
+    if (median >= 200 && median <= 2000 && gaps.filter(t => Math.abs(t - median) < median * .1).length > gaps.length * .6)
+      return Math.round(60000 / median);
+  }, [beats]);
+  useEffect(() => {
+    setBpm(120); setEvery(1); setOffset(0); setFromPlayhead(false);
+    return resetMusicImport;
+  }, [game]);
+  // Every digit or drag position trims the original beats, including when the value grows again.
+  const retimeMusic = (timing: Parameters<typeof changeMusicTiming>[1]) =>
+    setStatus(editProject(edits => changeMusicTiming(edits, timing), true) || '');
+  const add = <Button icon="add" size="sm" variant="ghost" disabled={beatsLocked || busy} aria-label={tr('beat.addAtPlayhead')}
+    aria-keyshortcuts={ariaShortcut(keys.mark)} title={tr('beat.addAtPlayhead') + ' ' + shortcutHint(keys.mark)}
+    onClick={() => setStatus(addBeatAtPlayhead() || '')}>{tr('beat.add')}</Button>;
+  return <div id="music-settings" className="panel-body camera-panel camera-page">
+    <Section title={tr('beat.name')} info={beats.length ? tr('beat.count', { count: beats.length, tempo: tempo ? tr('beat.approximate', { tempo }) : '' }) : undefined}>
+      <div className="camera-grid">
+        <label>{tr('beat.detectionMode')}<select value={mode} disabled={busy} onChange={e => useMusicImport.setState({ mode: e.target.value as typeof mode, status: '' })}>
+          <option value="pulse">{tr('beat.pulse')}</option><option value="onsets">{tr('beat.onsets')}</option><option value="fixed">{tr('beat.fixed')}</option>
+        </select></label>
+        {mode === 'fixed' && <label>{tr('common.speed')}<span className="camera-unit"><NumberField label={tr('beat.fixedTempo')} value={bpm} min={30} max={300} change={setBpm} cancel={setBpm} />{tr('unit.bpm')}</span></label>}
+        <div className={mode === 'fixed' ? 'camera-actions camera-wide' : 'camera-actions'}>
+          {!beats.length && add}
+          {mode === 'fixed' && <Button icon="timeline" size="sm" disabled={busy || beatsLocked} aria-label={tr('beat.replaceFromPlayhead')}
+            title={tr('beat.replaceFromPlayhead')} onClick={() => apply(e => {
+              const { timeMs, durationMs } = useEditor.getState();
+              const end = music ? music.startMs + music.durationMs : durationMs;
+              e.beats = beatsFromTempo(timeMs, end, bpm);
+            }, tr('beat.replaced', { bpm }))}>{beats.length ? tr('beat.generateReplace') : tr('beat.generate')}</Button>}
+          {busy ? <Button icon="close" variant="ghost" size="sm" onClick={() => { job.abort(); setStatus(tr('beat.cancelled')); }}>{tr('beat.cancel')}</Button>
+            : <>
+              <Button icon="file_upload" size="sm" disabled={musicLocked || (mode !== 'fixed' && beatsLocked)}
+                aria-label={mode === 'fixed' ? tr(music ? 'music.replace' : 'music.import') : tr(music ? 'music.replaceDetect' : 'music.importAndDetect')}
+                title={musicLocked ? tr('music.unlock') : beatsLocked && mode !== 'fixed' ? tr('beat.unlock') : tr('music.dropHint')}
+                onClick={() => { input.current!.value = ''; input.current!.click(); }}>{music ? tr('music.replace') : mode === 'fixed' ? tr('music.import') : tr('music.importDetect')}</Button>
+              {music && mode !== 'fixed' && <Button icon="refresh" size="sm" disabled={beatsLocked}
+                aria-label={beats.length ? tr('beat.redetectFull') : tr('beat.detect')} onClick={() => void importEditorMedia({ music: 'redetect' })}>{beats.length ? tr('beat.redetect') : tr('beat.detect')}</Button>}
+            </>}
+        </div>
+        <input ref={input} type="file" accept={AUDIO_ACCEPT} hidden aria-label={tr('music.forSync')} onChange={e => { if (e.target.files?.[0]) void importEditorMedia({ music: e.target.files[0] }); }} />
+        {beats.length > 0 && <div className="camera-wide beat-transport">
+          <div className="camera-actions">
+            <Button icon="skip_previous" size="sm" variant="ghost" aria-label={tr('beat.previous')} aria-keyshortcuts={ariaShortcut(keys.beatPrev)} title={tr('beat.previous') + ' ' + shortcutHint(keys.beatPrev)} onClick={() => jumpBeat(-1)} />
+            <Button icon="play_arrow" size="sm" variant="ghost" aria-label={tr('beat.preview')} aria-keyshortcuts={ariaShortcut(keys.audition)} title={tr('beat.preview') + ' ' + shortcutHint(keys.audition)} onClick={auditionBeat} />
+            <Button icon="skip_next" size="sm" variant="ghost" aria-label={tr('beat.next')} aria-keyshortcuts={ariaShortcut(keys.beatNext)} title={tr('beat.next') + ' ' + shortcutHint(keys.beatNext)} onClick={() => jumpBeat(1)} />
+          </div>
+          <div className="camera-actions">{add}
+            <Button icon="delete" size="sm" variant="ghost" aria-label={tr('beat.clear')} disabled={busy || beatsLocked} onClick={() => setStatus(clearBeats() || tr('beat.cleared'))} />
+          </div>
+        </div>}
+      </div>
+    </Section>
+    {status && <p role="status">{status}</p>}
+    {music && <Section title={tr('music.settings')} info={source?.name || tr('music.name')} collapsed>
+      <fieldset disabled={musicLocked || busy} className="camera-grid">
+        <label>{tr('music.start')}<SecondsField label={tr('music.start')} value={music.startMs} max={120000000 - music.durationMs} step={10} change={value => retimeMusic({ startMs: value })} /></label>
+        <label>{tr('media.start')}<SecondsField label={tr('music.sourceStart')} value={music.offsetMs} max={source ? source.durationMs! - (music.rate || 1) : 0} step={10} change={value => retimeMusic({ offsetMs: value })} /></label>
+        <label>{tr('music.duration')}<SecondsField label={tr('music.duration')} value={music.durationMs} min={1} max={Math.min(120000000 - music.startMs, source ? (source.durationMs! - music.offsetMs) / (music.rate || 1) : 1)} step={100} change={value => retimeMusic({ durationMs: value })} /></label>
+        <AudioLevelField mix={music} start={music.startMs} duration={music.durationMs} />
+        {(['fadeInMs', 'fadeOutMs'] as const).map(key => {
+          const label = key === 'fadeInMs' ? tr('audio.fadeIn') : tr('audio.fadeOut');
+          return <label key={key}>{label}<SecondsField label={tr('music.property', { label })} value={music[key] || 0} max={music.durationMs} step={50} change={value => apply(e => {
+            e.music![key] = value;
+            delete e.music![key === 'fadeInMs' ? 'fadeStart' : 'fadeEnd'];
+          })} /></label>;
+        })}
+        <div className="camera-actions camera-wide"><Button icon="delete" size="sm" variant="ghost" onClick={() => apply(e => assignMusic(e, null))}>{tr('music.remove')}</Button></div>
+      </fieldset>
+    </Section>}
+    <Section title={tr('beat.syncMoves')}>
+      <div className="camera-grid">
+        <label>{tr('timing.start')}<select aria-label={tr('beat.syncStart')} value={fromPlayhead ? 'playhead' : 'start'} onChange={e => setFromPlayhead(e.target.value === 'playhead')}>
+          <option value="start">{tr('beat.fromStart')}</option><option value="playhead">{tr('beat.fromPlayhead')}</option>
+        </select></label>
+        <label>{tr('common.interval')}<select aria-label={tr('beat.syncInterval')} value={every} onChange={e => setEvery(Number(e.target.value))}>
+          {[1, 2, 4].map(n => <option key={n} value={n}>{n === 1 ? tr('beat.each') : tr('beat.every', { count: n }) }</option>)}
+        </select></label>
+        <label title={tr('beat.offsetHint')}>{tr('beat.offset')}<SecondsField label={tr('beat.offset')} value={offsetMs} min={-500} max={500} step={1} change={setOffset} cancel={setOffset} /></label>
+        <div className="camera-actions"><Button icon="timeline" variant="accent" size="sm" disabled={!beats.length || busy} onClick={() => apply(e => {
+          const aligned = alignMovesToBeats(getCurrentProject(), { every, offsetMs, fromMs: fromPlayhead ? useEditor.getState().timeMs : 0 });
+          Object.assign(e, aligned);
+          delete e.beatOffsets;
+          delete e.movePauses;
+        }, tr('beat.synced', { every, offset: offsetMs / 1000 }))}>{tr('beat.autoSync')}</Button></div>
+        <div className="camera-wide"><label className="camera-follow-toggle" title={tr('beat.fadePathsHint')}>
+          <input type="checkbox" checked={!!project.edits.fadePreviousPaths}
+            onChange={event => apply(e => { if (event.target.checked) e.fadePreviousPaths = true; else delete e.fadePreviousPaths; })} />{tr('beat.fadePaths')}
+        </label></div>
+      </div>
+    </Section>
   </div>;
 }

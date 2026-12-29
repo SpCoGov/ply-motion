@@ -1,3 +1,4 @@
+use crate::i18n::{message, tr};
 use crate::media::MAX_BYTES;
 use serde::Serialize;
 use std::{
@@ -12,23 +13,54 @@ use std::{
 use tauri_plugin_dialog::DialogExt;
 
 pub mod archive;
+pub mod snapshots;
 
 static PROJECT_IO: Mutex<()> = Mutex::new(());
 #[derive(Default)]
-pub struct ProjectState(pub AtomicBool);
+pub struct ProjectState {
+    confirm_close: AtomicBool,
+}
+
+impl ProjectState {
+    pub fn needs_confirmation(&self) -> bool {
+        self.confirm_close.load(Ordering::SeqCst)
+    }
+
+    fn close_after_confirmation(
+        &self,
+        request: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        // Only the editor's successful save/discard decision permits the next native close.
+        if !self.confirm_close.swap(false, Ordering::SeqCst) {
+            return Ok(());
+        }
+        if let Err(error) = request() {
+            self.confirm_close.store(true, Ordering::SeqCst);
+            return Err(error);
+        }
+        Ok(())
+    }
+}
 
 #[derive(Serialize)]
 pub struct OpenedProject {
     path: String,
     content: String,
+    relocated: usize,
+}
+
+#[derive(Serialize)]
+pub struct SavedProject {
+    path: String,
+    warning: Option<String>,
 }
 
 fn validate_content(content: &str) -> Result<serde_json::Value, String> {
     if content.len() as u64 > MAX_BYTES {
-        return Err("工程文件不能超过 64 MB".into());
+        return Err(tr("project.sizeLimit").into());
     }
-    let data: serde_json::Value =
-        serde_json::from_str(content).map_err(|e| format!("工程 JSON 无效：{e}"))?;
+    let data: serde_json::Value = serde_json::from_str(content)
+        .map_err(|e| message("project.invalidJson", &[("error", &e)]))?;
     // Let the editor migrate the retired v2 presets after hydrating their media.
     let director = &data["director"];
     let supported = match data["schemaVersion"].as_u64() {
@@ -43,7 +75,7 @@ fn validate_content(content: &str) -> Result<serde_json::Value, String> {
         _ => false,
     };
     if !supported {
-        return Err("不支持此工程或导演预设版本，请使用兼容版本的 PlyMotion".into());
+        return Err(tr("project.unsupportedVersion").into());
     }
     Ok(data)
 }
@@ -53,7 +85,7 @@ fn project_path(path: &Path) -> Result<(), String> {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("plymotion"))
     {
-        return Err("请选择 .plymotion 工程文件".into());
+        return Err(tr("project.chooseFile").into());
     }
     Ok(())
 }
@@ -65,7 +97,7 @@ fn read_manifest(path: &Path) -> Result<(String, serde_json::Value), String> {
         .map_err(|e| e.to_string())?
         .take(MAX_BYTES + 1)
         .read_to_string(&mut content)
-        .map_err(|e| format!("读取工程失败：{e}"))?;
+        .map_err(|e| message("project.readFailed", &[("error", &e)]))?;
     let data = validate_content(&content)?;
     Ok((content, data))
 }
@@ -73,19 +105,53 @@ fn read_manifest(path: &Path) -> Result<(String, serde_json::Value), String> {
 fn read_project_with(
     path: &Path,
     relocate: impl FnMut(&str) -> Result<PathBuf, String>,
-) -> Result<String, String> {
+) -> Result<(String, usize), String> {
     let (content, _) = read_manifest(path)?;
     crate::media::hydrate(path, &content, relocate)
 }
 
-// Same-directory rename replaces on both Unix and Windows. Never delete the
-// destination first: a locked destination or failed write must leave it intact.
-fn write_project(path: &Path, content: &str) -> Result<(), String> {
+fn write_project_with_history(
+    path: &Path,
+    content: &str,
+    root: Result<&Path, String>,
+) -> Result<SavedProject, String> {
     project_path(path)?;
     validate_content(content)?;
-    let _guard = PROJECT_IO.lock().map_err(|_| "工程写入异常")?;
-    let (content, pending) = crate::media::externalize(path, content)?;
-    let parent = path.parent().ok_or("保存目录无效")?;
+    let _guard = PROJECT_IO.lock().map_err(|_| tr("project.writeError"))?;
+    // Stage relinked assets before reading the old file. The old manifest may
+    // refer to exactly these missing files. Rollback remains armed until rename.
+    let (manifest, pending) = crate::media::externalize(path, content)?;
+    let previous = root
+        .as_ref()
+        .ok()
+        .filter(|_| path.is_file())
+        .map(|root| snapshots::backup_existing(root, path, &manifest));
+    write_atomic(path, &[manifest.as_bytes()])?;
+    pending.commit();
+    let current = root.and_then(|root| snapshots::backup(root, path, content));
+    let warning = current
+        .err()
+        .map(|e| message("project.historyFailed", &[("error", &e)]))
+        .or_else(|| {
+            previous?
+                .err()
+                .map(|e| message("project.backupFailed", &[("error", &e)]))
+        });
+    Ok(SavedProject {
+        path: path.to_string_lossy().into_owned(),
+        warning,
+    })
+}
+
+#[cfg(test)]
+fn write_project(path: &Path, content: &str) -> Result<(), String> {
+    write_project_with_history(path, content, Err("测试未启用历史记录".into())).map(|_| ())
+}
+
+// Same-directory rename replaces on both Unix and Windows. Never delete the
+// destination first: a locked destination or failed write must leave it intact.
+pub(crate) fn write_atomic(path: &Path, chunks: &[&[u8]]) -> Result<(), String> {
+    let parent = path.parent().ok_or(tr("project.invalidSaveDirectory"))?;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let (temp, mut file) = loop {
         let temp = parent.join(format!(
@@ -96,20 +162,21 @@ fn write_project(path: &Path, content: &str) -> Result<(), String> {
         match OpenOptions::new().write(true).create_new(true).open(&temp) {
             Ok(file) => break (temp, file),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("无法创建工程临时文件：{e}")),
+            Err(e) => return Err(message("project.tempFailed", &[("error", &e)])),
         }
     };
     let result = (|| {
-        file.write_all(content.as_bytes())?;
+        for chunk in chunks {
+            file.write_all(chunk)?;
+        }
         file.sync_all()?;
         drop(file);
         fs::rename(&temp, path)
     })();
     if let Err(error) = result {
         let _ = fs::remove_file(&temp);
-        return Err(format!("保存工程失败，原文件保持不变：{error}"));
+        return Err(message("project.saveUnchanged", &[("error", &error)]));
     }
-    pending.commit();
     Ok(())
 }
 
@@ -125,26 +192,27 @@ pub async fn open_project(
             let Some(file) = app
                 .dialog()
                 .file()
-                .add_filter("PlyMotion 工程", &["plymotion"])
+                .add_filter(tr("project.filter"), &["plymotion"])
                 .blocking_pick_file()
             else {
                 return Ok(None);
             };
             file.into_path().map_err(|e| e.to_string())?
         };
-        let content = read_project_with(&path, |relative| {
+        let (content, relocated) = read_project_with(&path, |relative| {
             let file = app
                 .dialog()
                 .file()
-                .set_title(format!("素材缺失，请重新定位：{relative}"))
-                .add_filter("PlyMotion 素材", &["plyasset"])
+                .set_title(message("project.relocate", &[("relative", &relative)]))
+                .add_filter(tr("media.filter"), &["plyasset"])
                 .blocking_pick_file()
-                .ok_or("已取消素材重新定位，原工程保持不变")?;
+                .ok_or(tr("project.relocationCancelled"))?;
             file.into_path().map_err(|e| e.to_string())
         })?;
         Ok(Some(OpenedProject {
             path: path.to_string_lossy().into_owned(),
             content,
+            relocated,
         }))
     })
     .await
@@ -152,23 +220,19 @@ pub async fn open_project(
 }
 
 #[cfg(windows)]
-pub fn register_file_drop(app: &tauri::App) -> tauri::Result<()> {
-    use tauri::Manager;
+pub fn register_file_drop(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     use webview2_com::{
         Microsoft::Web::WebView2::Win32::{
             ICoreWebView2File, ICoreWebView2WebMessageReceivedEventArgs2,
         },
         WebMessageReceivedEventHandler, take_pwstr,
     };
-    use windows_core::{Interface, PWSTR};
+    use windows::core::{Interface, PWSTR};
 
-    let Some(window) = app.get_webview_window("main") else {
-        return Ok(());
-    };
     let target = window.clone();
     // Native Tauri file drops disable Dockview's HTML5 panel dragging on Windows.
     window.with_webview(move |webview| unsafe {
-        let install = || -> windows_core::Result<()> {
+        let install = || -> windows::core::Result<()> {
             let core = webview.controller().CoreWebView2()?;
             let mut token = 0;
             core.add_WebMessageReceived(
@@ -184,7 +248,7 @@ pub fn register_file_drop(app: &tauri::App) -> tauri::Result<()> {
                     else {
                         return Ok(());
                     };
-                    let path = (|| -> windows_core::Result<String> {
+                    let path = (|| -> windows::core::Result<String> {
                         let objects = args.cast::<ICoreWebView2WebMessageReceivedEventArgs2>()?
                             .AdditionalObjects()?;
                         let file = objects.GetValueAtIndex(0)?.cast::<ICoreWebView2File>()?;
@@ -202,9 +266,53 @@ pub fn register_file_drop(app: &tauri::App) -> tauri::Result<()> {
             )
         };
         if let Err(error) = install() {
-            eprintln!("无法启用工程文件拖入：{error}");
+            eprintln!("{}", message("project.dropFailed", &[("error", &error)]));
         }
     })
+}
+
+#[tauri::command]
+pub async fn export_animation_presets(
+    app: tauri::AppHandle,
+    content: String,
+) -> Result<bool, String> {
+    if content.len() > 2 * 1024 * 1024 {
+        return Err(tr("motion.invalid").into());
+    }
+    let data: serde_json::Value =
+        serde_json::from_str(&content).map_err(|_| tr("motion.invalid"))?;
+    if data["format"] != "plymotion-animations"
+        || data["version"] != 1
+        || !data["presets"].is_array()
+        || !data["defaults"].is_array()
+    {
+        return Err(tr("motion.invalid").into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter(tr("motion.filter"), &["json"])
+            .set_file_name("PlyMotion-animations.json")
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        let mut path = file.into_path().map_err(|e| e.to_string())?;
+        if path.extension().is_none() {
+            path.set_extension("json");
+        }
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        {
+            return Err(tr("motion.invalid").into());
+        }
+        write_atomic(&path, &[content.as_bytes()])?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -212,7 +320,7 @@ pub async fn save_project(
     app: tauri::AppHandle,
     content: String,
     path: Option<String>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<SavedProject>, String> {
     validate_content(&content)?;
     tauri::async_runtime::spawn_blocking(move || {
         let path = if let Some(path) = path {
@@ -221,8 +329,8 @@ pub async fn save_project(
             let Some(file) = app
                 .dialog()
                 .file()
-                .add_filter("PlyMotion 工程", &["plymotion"])
-                .set_file_name("未命名.plymotion")
+                .add_filter(tr("project.filter"), &["plymotion"])
+                .set_file_name(tr("project.defaultFilename"))
                 .blocking_save_file()
             else {
                 return Ok(None);
@@ -233,27 +341,74 @@ pub async fn save_project(
             }
             path
         };
-        write_project(&path, &content)?;
-        Ok(Some(path.to_string_lossy().into_owned()))
+        let root = snapshots::directory(&app);
+        write_project_with_history(&path, &content, root.as_deref().map_err(Clone::clone)).map(Some)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn project_ready(state: tauri::State<'_, ProjectState>) {
-    state.0.store(true, Ordering::SeqCst);
+pub fn project_ready(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, ProjectState>,
+    failed: bool,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err(tr("app.mainOnly").into());
+    }
+    // An error page must be closable even if the editor never installed its close handler.
+    state.confirm_close.store(!failed, Ordering::SeqCst);
+    if !window.is_visible().map_err(|e| e.to_string())? {
+        window.show().map_err(|e| e.to_string())?;
+        let _ = window.set_focus();
+    }
+    Ok(())
 }
 
 #[tauri::command]
-pub fn close_project_window(window: tauri::WebviewWindow) -> Result<(), String> {
-    window.destroy().map_err(|e| e.to_string())
+pub fn close_project_window(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, ProjectState>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err(tr("app.mainOnly").into());
+    }
+    state.close_after_confirmation(|| {
+        use tauri::Manager;
+        match window.close() {
+            Ok(()) => Ok(()),
+            Err(error @ tauri::Error::Runtime(_)) => {
+                crate::exit_after_dispatch_failure(window.app_handle(), error);
+                Ok(())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn failed_close_restores_confirmation_and_success_is_idempotent() {
+        let state = ProjectState::default();
+        assert!(!state.needs_confirmation());
+        state.confirm_close.store(true, Ordering::SeqCst);
+        let failure = state.close_after_confirmation(|| {
+            assert!(!state.needs_confirmation());
+            Err("not delivered".into())
+        });
+        assert!(failure.is_err());
+        assert!(state.needs_confirmation());
+        state.close_after_confirmation(|| Ok(())).unwrap();
+        assert!(!state.needs_confirmation());
+        state
+            .close_after_confirmation(|| panic!("duplicate close"))
+            .unwrap();
+    }
 
     #[test]
     fn accepts_only_migratable_project_and_director_versions() {
@@ -300,7 +455,9 @@ mod tests {
         assert_eq!(source["kind"], "relative");
         let asset = dir.join(source["path"].as_str().unwrap());
         assert_eq!(asset.parent().unwrap(), dir.join("棋谱 1.assets"));
-        let opened = read_project_with(&path, |_| panic!("unexpected relocation")).unwrap();
+        let (opened, relocated) =
+            read_project_with(&path, |_| panic!("unexpected relocation")).unwrap();
+        assert_eq!(relocated, 0);
         assert_eq!(serde_json::from_str::<Value>(&opened).unwrap(), project);
 
         fs::remove_file(asset).unwrap();

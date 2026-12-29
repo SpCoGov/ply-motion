@@ -11,8 +11,9 @@ import type { Move as ChessMove } from '../vendor/chess.ts';
 // forced; its move is not.
 import { Chess, SQUARES } from "../vendor/chess.ts";
 import { seeGain, VAL } from "./review.ts";
+import { tr } from './i18n.ts';
+import { pieceNames } from './chess-labels.ts';
 
-const NAME = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
 const BLAME: Partial<Record<string, number>> = { inaccuracy: 1, mistake: 1, blunder: 1 };
 
 // Flip only the side to move, to ask "what could the opponent win if it were
@@ -152,7 +153,7 @@ function detectMissed(mv: Move, before: EngineNode): Motif | null {
   const gain = seeGain(mv.fenBefore, to);
   if (gain < 2) return null;
   return { kind: "missed-material",
-    text: "You missed free material — " + bm.san + " wins the " + NAME[bm.captured] + "." };
+    text: tr('motif.missedMaterial', { move: bm.san, piece: pieceNames[bm.captured] }) };
 }
 
 // The one entry point. Returns { kind, text } or null. Silent unless a motif can
@@ -166,19 +167,19 @@ export function explainMove(mv: Move, before: EngineNode, after: EngineNode): Mo
 
   // allowed a forced mate (that wasn't already unavoidable)
   if (mAfter != null && mAfter < 0 && !(mBefore != null && mBefore < 0)) {
-    return { kind: "allowed-mate", text: "This allows a forced mate in " + Math.abs(mAfter) + "." };
+    return { kind: "allowed-mate", text: tr('motif.allowedMate', { count: Math.abs(mAfter) }) };
   }
   // had a forced mate and let it slip
   if (mBefore != null && mBefore > 0 && !(mAfter != null && mAfter > 0)) {
     const bestSan = uciToSan(mv.fenBefore, before.bestmove ?? before.best?.move);
     return { kind: "missed-mate",
-      text: "You had a forced mate in " + mBefore + " here" + (bestSan ? " — " + bestSan + " starts it." : ".") };
+      text: bestSan ? tr('motif.missedMateMove', { count: mBefore, move: bestSan }) : tr('motif.missedMate', { count: mBefore }) };
   }
   // walked into a fork
   const fork = detectFork(mv.fenAfter, mv.color);
   if (fork) {
     return { kind: "fork",
-      text: "This walks into a fork — " + fork.san + " hits your king and " + NAME[fork.victim] + " at once." };
+      text: tr('motif.fork', { move: fork.san, piece: pieceNames[fork.victim] }) };
   }
   // hung a piece / dropped material. The net matters: a move that captures a
   // knight and is recaptured on the same square gave up nothing (an even trade),
@@ -195,39 +196,17 @@ export function explainMove(mv: Move, before: EngineNode, after: EngineNode): Mo
     const netLoss = afterCap.gain - (greedyGrab ? capturedValue(mv) : 0);
     if (before0 != null && afterCap.gain > before0 && netLoss >= 2 &&
         !(netLoss >= 3 && mv.cls === "inaccuracy")) {
-      const on = " on " + afterCap.square;
+      const { square, san: move } = afterCap;
       // Word by how much was actually lost, net of anything the move grabbed:
       // a whole piece's worth is a hang, a couple of points is a bad exchange.
       if (netLoss >= 3 && VAL[afterCap.victim] >= 3) {
-        const tail = afterCap.san ? " — " + afterCap.san + " wins it." : ".";
-        return { kind: "hung-piece", text: "This hangs your " + NAME[afterCap.victim] + on + tail };
+        const piece = pieceNames[afterCap.victim];
+        return { kind: "hung-piece", text: move ? tr('motif.hungPieceMove', { piece, square, move }) : tr('motif.hungPiece', { piece, square }) };
       }
-      const tail = afterCap.san ? " — " + afterCap.san + " wins material." : ".";
-      return { kind: "losing-exchange", text: "This drops material" + on + tail };
+      return { kind: "losing-exchange", text: move ? tr('motif.losingExchangeMove', { square, move }) : tr('motif.losingExchange', { square }) };
     }
   }
   // missed free material the opponent had hanging
   return detectMissed(mv, before);
 }
 
-const ROLLUP_LABEL: Record<string, string> = {
-  "hung-piece": "left a piece undefended",
-  "losing-exchange": "lost material in an exchange",
-  "fork": "walked into a fork",
-  "allowed-mate": "allowed a forced mate",
-  "missed-material": "missed free material the opponent had hanging",
-  "missed-mate": "missed a forced mate",
-};
-
-// One line per side, only when a single motif dominates that side's mistakes --
-// the same grouping the cross-game report will need later. Silent when there is
-// no clear pattern.
-export function rollup(moves: Move[], color: Color) {
-  const mine = moves.filter((m) => m.color === color && m.motif);
-  if (mine.length < 2) return null;
-  const by: Record<string, number> = {};
-  for (const m of mine) by[m.motif!.kind] = (by[m.motif!.kind] || 0) + 1;
-  const top = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
-  if (top[1] < 2 || top[1] / mine.length < 0.5) return null;
-  return top[1] + " of " + mine.length + " costly moves " + ROLLUP_LABEL[top[0]] + ".";
-}

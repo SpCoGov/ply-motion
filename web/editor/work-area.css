@@ -1,0 +1,32 @@
+.timeline-panel { container-type:inline-size; }
+.timeline-panel .timeline-scroll { scroll-padding-top:48px; }
+.timeline-panel .timeline-ruler { height:48px; }
+.timeline-panel .timeline-ruler .track-lane { height:30px; overflow:hidden; }
+.timeline-panel .timeline-playhead::before { top:48px; }
+.timeline-ruler .work-tools { flex-direction:column; justify-content:center; gap:1px; }
+.work-tools>div { display:flex; width:100%; align-items:center; justify-content:space-between; color:var(--muted); }
+.work-tools .work-duration { font:11px Consolas,monospace; color:var(--text); }
+.work-tools .ui-button { height:22px; min-height:0; padding:0 3px; gap:3px; font-size:11px; }
+.work-tools .ui-button[aria-pressed=true] { background:var(--selected); color:var(--accent); }
+.work-fields,.work-fields>div { display:flex; align-items:center; gap:4px; }
+.work-fields { margin-left:auto; padding-left:8px; border-left:1px solid var(--border); color:var(--muted); gap:8px; }
+.work-fields .ui-button { gap:3px; padding-inline:3px; }
+.work-fields input.scrub-number { width:70px; font:11px Consolas,monospace; padding:3px 4px; }
+.work-bar { position:absolute; left:150px; right:0; bottom:0; height:18px; background:#1e1e1e; border-bottom:1px solid #444; touch-action:none; user-select:none; }
+.work-fill { position:absolute; top:3px; bottom:3px; background:#485968; cursor:grab; border-radius:2px; }
+.work-bar[data-marked=true] .work-fill { background:#265881; box-shadow:inset 0 1px #408ad5; }
+.work-bar .work-fill:hover { background:#386b97; }
+.work-bar[data-dragging=true] .work-fill { cursor:grabbing; }
+.work-handle { position:absolute; top:0; bottom:0; width:14px; cursor:ew-resize; touch-action:none; }
+.work-handle::before { content:''; position:absolute; inset:1px 5px 1px 0; border:solid #9fb9ce; border-width:2px 0 2px 3px; border-radius:2px 0 0 2px; }
+.work-handle[data-work-point=outMs]::before { transform:rotate(180deg); inset:1px 0 1px 5px; }
+.work-bar[data-marked=true] .work-handle::before { border-color:#6cb9ff; }
+.work-bar .work-handle:is(:hover,:focus-visible,[data-active=true])::before { border-color:white; }
+.work-bar .work-handle:focus-visible { outline:1px solid var(--accent); outline-offset:-1px; }
+@container (max-width:640px) {
+  .timeline-panel .timeline-toolbar { gap:5px 9px; }
+  .work-fields .ui-button { font-size:0; gap:0; }
+}
+@container (max-width:530px) {
+  .work-fields { display:none; }
+}

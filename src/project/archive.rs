@@ -1,5 +1,8 @@
 use super::{PROJECT_IO, project_path, read_manifest};
-use crate::media::{MAX_BYTES, asset_directory, resource_path, source_filename};
+use crate::i18n::{message, tr};
+use crate::media::{
+    MAX_BYTES, asset_directory, is_source_filename, resource_path, source_filename,
+};
 use serde::Serialize;
 use std::{
     collections::HashSet,
@@ -27,10 +30,13 @@ fn references(path: &Path, used: &mut HashSet<PathBuf>) -> Result<(), String> {
     if assets.is_null() {
         return Ok(());
     }
-    for asset in assets.as_array().ok_or("工程素材列表无效")? {
+    for asset in assets.as_array().ok_or(tr("archive.invalidList"))? {
         let source = &asset["source"];
         if source["kind"] == "relative" {
-            let target = resource_path(path, source["path"].as_str().ok_or("素材路径无效")?)?;
+            let target = resource_path(
+                path,
+                source["path"].as_str().ok_or(tr("media.invalidPath"))?,
+            )?;
             if target.try_exists().map_err(|e| e.to_string())? {
                 used.insert(target.canonicalize().map_err(|e| e.to_string())?);
             }
@@ -41,10 +47,7 @@ fn references(path: &Path, used: &mut HashSet<PathBuf>) -> Result<(), String> {
 
 // Never archive arbitrary user files, links or renamed/corrupt sidecars.
 fn candidate(path: &Path, file: String) -> std::io::Result<Option<Candidate>> {
-    let Some(stem) = file.strip_suffix(".plyasset") else {
-        return Ok(None);
-    };
-    if stem.len() != 16 || !stem.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !is_source_filename(&file) {
         return Ok(None);
     }
     let meta = path.symlink_metadata()?;
@@ -90,7 +93,7 @@ fn new_backup(directory: &Path) -> std::io::Result<PathBuf> {
 }
 
 fn organize(path: &Path, confirmed: Option<Vec<String>>) -> Result<Report, String> {
-    let _guard = PROJECT_IO.lock().map_err(|_| "工程写入异常")?;
+    let _guard = PROJECT_IO.lock().map_err(|_| tr("project.writeError"))?;
     let mut used = HashSet::new();
     references(path, &mut used)?;
     let directory = resource_path(path, &asset_directory(path)?)?;
@@ -103,17 +106,20 @@ fn organize(path: &Path, confirmed: Option<Vec<String>>) -> Result<Report, Strin
         .is_dir()
         || directory.canonicalize().map_err(|e| e.to_string())? != directory
     {
-        return Err("仅可整理工程旁的普通素材目录".into());
+        return Err(tr("archive.regularFolder").into());
     }
 
     // A copied project can still point at the original project's media.
-    let parent = directory.parent().ok_or("工程目录无效")?;
-    let current = parent.join(path.file_name().ok_or("工程文件名无效")?);
+    let parent = directory.parent().ok_or(tr("project.invalidDirectory"))?;
+    let current = parent.join(path.file_name().ok_or(tr("project.invalidFilename"))?);
     for entry in fs::read_dir(parent).map_err(|e| e.to_string())? {
         let sibling = entry.map_err(|e| e.to_string())?.path();
         if project_path(&sibling).is_ok() && sibling != current && !sibling.is_dir() {
             references(&sibling, &mut used).map_err(|e| {
-                format!("无法确认 {} 的素材引用，已停止整理：{e}", sibling.display())
+                message(
+                    "archive.unverified",
+                    &[("path", &sibling.display()), ("error", &e)],
+                )
             })?;
         }
     }
@@ -138,13 +144,17 @@ fn organize(path: &Path, confirmed: Option<Vec<String>>) -> Result<Report, Strin
     };
     // Re-scan on confirmation. Only use paths from the new scan for disk I/O.
     if !report.files.iter().map(|f| &f.file).eq(confirmed.iter()) {
-        return Err("素材引用或文件已改变，请重新检查清单".into());
+        return Err(tr("archive.changed").into());
     }
     if !report.files.is_empty() {
         let backup = new_backup(&directory).map_err(|e| e.to_string())?;
         for item in &report.files {
-            fs::rename(directory.join(&item.file), backup.join(&item.file))
-                .map_err(|e| format!("整理中断，已移动的素材保存在 {}：{e}", backup.display()))?;
+            fs::rename(directory.join(&item.file), backup.join(&item.file)).map_err(|e| {
+                message(
+                    "archive.interrupted",
+                    &[("path", &backup.display()), ("error", &e)],
+                )
+            })?;
         }
         report.backup = Some(backup.file_name().unwrap().to_string_lossy().into_owned());
     }
@@ -158,7 +168,7 @@ pub async fn organize_project_assets(
     confirmed: Option<Vec<String>>,
 ) -> Result<Report, String> {
     if window.label() != "main" {
-        return Err("请在主编辑器中整理工程素材".into());
+        return Err(tr("archive.mainOnly").into());
     }
     tauri::async_runtime::spawn_blocking(move || organize(Path::new(&path), confirmed))
         .await
@@ -221,6 +231,49 @@ mod tests {
     }
 
     #[test]
+    fn relink_verifies_moved_assets_and_reuses_the_selected_directory() {
+        let f = Fixture::new();
+        f.save(&["a", "b"]);
+        let original = fs::read(f.project()).unwrap();
+        let moved = f.0.join("moved");
+        fs::rename(f.assets(), &moved).unwrap();
+        let a = moved.join(crate::media::source_filename(&source("a").to_string()));
+        let b = moved.join(crate::media::source_filename(&source("b").to_string()));
+        let mut label = String::new();
+        let wrong = read_project_with(&f.project(), |requested| {
+            label = requested.to_owned();
+            Ok(b.clone())
+        })
+        .unwrap_err();
+        assert_eq!(wrong, message("media.mismatch", &[("label", &label)]));
+        assert!(read_project_with(&f.project(), |_| Err("cancel".into())).is_err());
+        assert_eq!(fs::read(f.project()).unwrap(), original);
+        let mut prompts = 0;
+        let (content, count) = read_project_with(&f.project(), |_| {
+            prompts += 1;
+            Ok(a.clone())
+        })
+        .unwrap();
+        assert_eq!((prompts, count), (1, 2));
+        assert_eq!(content, manifest(&["a", "b"]));
+        let alternate = f.0.join("different-name.plyasset");
+        fs::copy(&b, &alternate).unwrap();
+        fs::copy(&a, &b).unwrap();
+        let mut choices = [a.clone(), alternate].into_iter();
+        let result = read_project_with(&f.project(), |_| Ok(choices.next().unwrap())).unwrap();
+        assert_eq!(result.0, content);
+        assert_eq!(choices.len(), 0);
+        let saved =
+            crate::project::write_project_with_history(&f.project(), &content, Ok(&f.0)).unwrap();
+        assert_eq!(saved.warning, None);
+        assert_eq!(
+            read_project_with(&f.project(), |_| panic!()).unwrap(),
+            (content, 0)
+        );
+        assert!(a.is_file() && b.is_file());
+    }
+
+    #[test]
     fn failed_rename_removes_only_newly_created_sidecars() {
         let f = Fixture::new();
         f.save(&["a"]);
@@ -246,7 +299,7 @@ mod tests {
         assert_eq!(fs::read_to_string(conflict).unwrap(), "keep");
         assert_eq!(fs::read_dir(f.assets()).unwrap().count(), 2);
         assert_eq!(
-            read_project_with(&f.project(), |_| panic!()).unwrap(),
+            read_project_with(&f.project(), |_| panic!()).unwrap().0,
             manifest(&["a"])
         );
         assert!(f.listed().is_empty());
@@ -287,7 +340,7 @@ mod tests {
         assert!(f.listed().is_empty());
         assert_eq!(fs::read_dir(f.assets()).unwrap().count(), 3);
         assert_eq!(
-            read_project_with(&sibling, |_| panic!()).unwrap(),
+            read_project_with(&sibling, |_| panic!()).unwrap().0,
             manifest(&["a"])
         );
         fs::copy(backup, f.assets().join(&list[0])).unwrap();

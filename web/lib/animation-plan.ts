@@ -1,6 +1,7 @@
-import type { Move, Color, Square, PieceSymbol, Relation, RelationStep, FreePiece, AnimationPlan, AnimationEvent, MovingPiece, Outcome, ClassId } from './types.ts';
+import type { Move, Color, Square, PieceSymbol, Relation, RelationStep, FreePiece, AnimationPlan, AnimationEvent, MovingPiece, Outcome } from './types.ts';
 import { Chess, SQUARES } from '../vendor/chess.ts';
-import { seeGain, moveClass } from './review.ts';
+import { seeGain } from './review.ts';
+import { moveNag } from './nags.ts';
 
 const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 export const PATH_STEP_MS = 60;
@@ -8,6 +9,7 @@ export const PATH_ENTER_MS = 100;
 export const PATH_FADE_MS = 400;
 export const HIGHLIGHT_FADE_MS = 280;
 export const THREAT_MS = 440;
+export const KING_FALL_MS = 720;
 export const NAG_ENTER_MS = 320;
 export const NAG_RING_MS = 360;
 export const NAG_EXIT_MS = 240;
@@ -110,10 +112,29 @@ export function nagFrames(cls: string): Keyframe[] {
     { transform: 'rotate(0deg) scale(1)' }];
 }
 
+export function kingFallFrames(unit: number): Keyframe[] {
+  // The piece pivots at 50% 75%. Slide its foot back as it tips so the crown stays in the square.
+  const frame = (offset: number, angle: number, x: number, y: number, easing = 'linear') => ({
+    offset, easing, transform: `translate(${x * unit}px,${y * unit}px) rotate(${angle}deg)`,
+  });
+  return [
+    frame(0, 0, 0, 0, 'ease-out'),
+    frame(.13, -6, 0, -.005, 'cubic-bezier(.42,0,.72,.45)'),
+    frame(.32, 15, -.01, -.018, 'cubic-bezier(.35,.23,.7,.58)'),
+    frame(.45, 45, -.075, -.06, 'cubic-bezier(.33,.27,.68,.62)'),
+    frame(.57, 90, -.195, -.165, 'ease-out'),
+    frame(.66, 81, -.21, -.18, 'ease-in'),
+    frame(.75, 90, -.218, -.175, 'ease-out'),
+    frame(.8, 87.5, -.223, -.18, 'ease-in'),
+    frame(.85, 90, -.225, -.18),
+    frame(1, 90, -.225, -.18),
+  ];
+}
+
 export function buildAnimationPlan(move: Move, { outcome = null }: { outcome?: Outcome | null } = {}): AnimationPlan {
   const before = new Chess(move.fenBefore), piece = before.get(move.from)!;
   const tactics = tacticalRelations(move);
-  const cls = moveClass(move);
+  const cls = moveNag(move);
   const castle = move.flags?.includes('k') || move.flags?.includes('q');
   const capture = !!move.captured;
   const duration = castle ? 520 : capture ? 480 : 460;
@@ -176,8 +197,8 @@ export function buildAnimationPlan(move: Move, { outcome = null }: { outcome?: O
   if (terminal) {
     const resultAt = Math.max(factsDone, checkDone ?? factsDone);
     events.push({ at: resultAt, type: 'result' });
-    if (outcome.winner) events.push({ at: resultAt + 150, type: 'winner' });
-    activeDone = Math.max(activeDone, resultAt + (outcome.winner ? 390 : 240));
+    if (outcome.winner) events.push({ at: resultAt, type: 'king-fall', duration: KING_FALL_MS }, { at: resultAt + 150, type: 'winner' });
+    activeDone = Math.max(activeDone, resultAt + (outcome.winner ? KING_FALL_MS : 240));
   }
   // Let badge exit and tactics finish in parallel, without retiming or cutting
   // any animation. The next move starts as soon as both have completed.

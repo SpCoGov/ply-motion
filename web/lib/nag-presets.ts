@@ -1,11 +1,12 @@
+import { tr, localizedTable } from './i18n.ts';
 import type { MotionEdit, MotionFrame } from './types.ts';
 
 export type NagPhase = 'nag' | 'nag-exit';
-export const NAG_PRESETS = {
-  nag: { pop: '弹跳出现', spin: '旋转出现', rise: '上浮显现', impact: '冲击放大' },
-  'nag-exit': { fade: '柔和淡出', shrink: '缩小消失', rise: '上浮消散', spin: '旋转飞散' },
-};
-export const NAG_PARTICLES = { burst: '光点爆发', dust: '上扬星尘', orbit: '环绕光点' };
+export const NAG_PRESETS = localizedTable(() => ({
+  nag: { pop: tr('preset.bounceIn'), spin: tr('preset.spinIn'), rise: tr('preset.floatIn'), impact: tr('preset.impact') },
+  'nag-exit': { fade: tr('preset.fadeOut'), shrink: tr('preset.shrinkOut'), rise: tr('preset.floatOut'), spin: tr('preset.spinOut') },
+}));
+export const NAG_PARTICLES = localizedTable(() => ({ burst: tr('preset.burst'), dust: tr('preset.stardust'), orbit: tr('preset.orbit') }));
 export type NagParticle = keyof typeof NAG_PARTICLES;
 export const NAG_PARTICLE_PREFIX = 'nag-particle:';
 export const nagExitFrames = (): Keyframe[] => [{ transform: 'rotate(0deg) scale(1)' },
@@ -26,13 +27,15 @@ export function nagPreset(phase: NagPhase, id: string): MotionEdit {
     rise: [key(0), key(1, .75, -12, -.4, 0)],
     spin: [key(0), key(.35, 1.12, 75, -.06), key(1, 0, 360, -.35, 0, .25)],
   };
-  if (!Object.hasOwn(frames, id)) throw new Error('未知的 NAG 动效预设。');
+  if (!Object.hasOwn(frames, id)) throw new Error(tr('nag.unknownPreset'));
   return { frames: frames[id as keyof typeof frames]!, easing: 'linear' };
 }
 
 function matches(motion: MotionEdit, preset: MotionEdit) {
+  // Trigonometric particle paths can differ by a few ulps across WebView
+  // versions. Compare without rounding or rewriting any saved keyframes.
   return motion.easing === preset.easing && !Object.keys(motion.tracks || {}).length && motion.frames.length === preset.frames.length &&
-    preset.frames.every((frame, i) => (['offset', 'x', 'y', 'rotation', 'scale', 'opacity'] as const).every(axis => frame[axis] === motion.frames[i][axis]) &&
+    preset.frames.every((frame, i) => (['offset', 'x', 'y', 'rotation', 'scale', 'opacity'] as const).every(axis => Math.abs(frame[axis] - motion.frames[i][axis]) <= 8 * Number.EPSILON) &&
       JSON.stringify(frame.easing) === JSON.stringify(motion.frames[i].easing));
 }
 

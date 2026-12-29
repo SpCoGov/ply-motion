@@ -1,3 +1,5 @@
+use crate::components::{self, Kind};
+use crate::i18n::{message, tr};
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
@@ -43,7 +45,7 @@ pub async fn pick_engine(app: tauri::AppHandle) -> Result<Option<String>, String
         let Some(file) = app
             .dialog()
             .file()
-            .add_filter("UCI 引擎", &["exe"])
+            .add_filter(tr("engine.filter"), &["exe"])
             .blocking_pick_file()
         else {
             return Ok(None);
@@ -68,20 +70,31 @@ fn executable(path: &str) -> Result<PathBuf, String> {
             .extension()
             .is_some_and(|v| v.eq_ignore_ascii_case("exe"))
     {
-        return Err("请选择本机 UCI 引擎的 .exe 文件".into());
+        return Err(tr("engine.chooseExe").into());
     }
     path.canonicalize().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn start_engine(state: tauri::State<EngineState>, path: String) -> Result<u64, String> {
-    let path = executable(&path)?;
+pub async fn start_engine(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, EngineState>,
+    path: String,
+) -> Result<u64, String> {
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        match components::resolve(&app, &path, Kind::Stockfish)? {
+            Some(path) => Ok(path),
+            None => executable(&path),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let mut engines = state.0.lock().map_err(|e| e.to_string())?;
     if engines.len() >= 4 {
-        return Err("已有过多引擎进程，请先停止引擎".into());
+        return Err(tr("engine.tooMany").into());
     }
     let mut command = Command::new(&path);
-    command.current_dir(path.parent().ok_or("引擎目录无效")?);
+    command.current_dir(path.parent().ok_or(tr("engine.invalidDirectory"))?);
     let process = spawn_process(command)?;
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -99,13 +112,42 @@ fn spawn_process(mut command: Command) -> Result<Arc<Process>, String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    let mut child = command.spawn().map_err(|e| format!("无法启动引擎：{e}"))?;
+    let mut child = command
+        .spawn()
+        .map_err(|e| message("engine.startFailed", &[("error", &e)]))?;
     let stdin = child.stdin.take().unwrap();
     let stdout = BufReader::new(child.stdout.take().unwrap());
     Ok(Arc::new(Process {
         child: Mutex::new(child),
         io: Mutex::new((stdin, stdout)),
     }))
+}
+
+pub(crate) fn probe_stockfish(path: &std::path::Path, version: &str) -> Result<(), String> {
+    let mut command = Command::new(path);
+    command.current_dir(path.parent().ok_or(tr("engine.invalidDirectory"))?);
+    let engine = spawn_process(command)?;
+    let probe = Arc::clone(&engine);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(exchange(
+            &probe,
+            &["uci".to_string(), "isready".to_string()],
+        ));
+    });
+    let result = receiver.recv_timeout(std::time::Duration::from_secs(15));
+    if let Ok(mut child) = engine.child.lock() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let lines = result.map_err(|_| tr("engine.startTimeout"))??;
+    if !lines
+        .iter()
+        .any(|s| s.starts_with(&format!("id name Stockfish {version}")))
+    {
+        return Err(tr("engine.versionMismatch").into());
+    }
+    Ok(())
 }
 
 fn end_token(commands: &[String]) -> Result<&'static str, String> {
@@ -115,7 +157,7 @@ fn end_token(commands: &[String]) -> Result<&'static str, String> {
             .iter()
             .any(|c| c.len() > 256_000 || c.contains(['\r', '\n', '\0']))
     {
-        return Err("无效的 UCI 命令".into());
+        return Err(tr("engine.invalidCommand").into());
     }
     if commands.iter().any(|c| {
         !["uci", "isready", "ucinewgame"].contains(&c.as_str())
@@ -123,13 +165,13 @@ fn end_token(commands: &[String]) -> Result<&'static str, String> {
                 .iter()
                 .any(|p| c.starts_with(p))
     }) {
-        return Err("不支持的 UCI 命令".into());
+        return Err(tr("engine.unsupportedCommand").into());
     }
     match commands.last().unwrap().as_str() {
         "uci" => Ok("uciok"),
         "isready" => Ok("readyok"),
         last if last.starts_with("go ") => Ok("bestmove "),
-        _ => Err("UCI 请求缺少结束条件".into()),
+        _ => Err(tr("engine.noEndCondition").into()),
     }
 }
 
@@ -146,7 +188,7 @@ pub async fn engine_exchange(
         .map_err(|e| e.to_string())?
         .get(&id)
         .cloned()
-        .ok_or("引擎已停止")?;
+        .ok_or(tr("engine.stopped"))?;
     tauri::async_runtime::spawn_blocking(move || exchange(&engine, &commands))
         .await
         .map_err(|e| e.to_string())?
@@ -169,11 +211,11 @@ fn exchange(engine: &Process, commands: &[String]) -> Result<Vec<String>, String
                 .read_line(&mut line)
                 .map_err(|e| e.to_string())?;
         if bytes == 0 {
-            return Err("引擎意外退出，请检查引擎文件及其所需的网络文件".into());
+            return Err(tr("engine.unexpectedExit").into());
         }
         total += bytes;
         if bytes >= 64 * 1024 || total > 8 * 1024 * 1024 || lines.len() >= 20000 {
-            return Err("引擎输出超出限制".into());
+            return Err(tr("engine.outputLimit").into());
         }
         let line = line.trim_end().to_string();
         let done = if end == "bestmove " {

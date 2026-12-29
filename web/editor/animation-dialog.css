@@ -1,0 +1,107 @@
+.editor-shell dialog.animation-presets {
+  width:min(676px,95vw); max-height:92vh; padding:0; border-radius:9px;
+  background:var(--panel, #232323); overflow:auto; color:var(--text);
+}
+.animation-presets form { margin:0; }
+.animation-presets :is(header,footer,.preset-info,.preset-tabs,.preset-rating,.preset-name) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+}
+.animation-presets header { padding:12px 16px 8px; background:transparent; height:auto; border:0; }
+.animation-presets header h2 { font-size:15px; margin-right:auto; }
+.animation-presets .preset-tabs { gap:14px; border-bottom:1px solid var(--border); padding:0 17px; }
+.animation-presets .preset-tabs .ui-button {
+  color:var(--muted); border:0; border-radius:0; border-bottom:2px solid transparent;
+  background:transparent; padding:7px 2px; height:auto;
+}
+.animation-presets .preset-tabs .ui-button:is([aria-pressed=true],:hover) { color:var(--accent); }
+.animation-presets .preset-tabs .ui-button[aria-pressed=true] { border-bottom-color:var(--accent); }
+.preset-main { display:grid; grid-template-columns:minmax(0, 40%) minmax(0, 1fr); gap:24px; padding:18px; align-items:start; }
+.preset-preview { display:grid; justify-items:center; gap:6px; }
+.preset-screen { width:100%; max-width:248px; aspect-ratio:1; overflow:hidden; border-radius:4px; position:relative; }
+.preset-screen .export-board { position:absolute; inset:0; width:100%; height:100%; grid-template-rows:repeat(8,1fr); }
+.preset-screen .export-board[data-badge=true] { transform:scale(2.15); transform-origin:65% 60%; }
+.preset-fields { display:grid; gap:10px; min-width:0; }
+.preset-fields>label:not(.preset-check),.preset-fields>.preset-choice {
+  display:grid; align-items:center; grid-template-columns:minmax(88px, 36%) minmax(0,1fr); gap:10px;
+}
+.preset-fields .preset-rating { min-width:0; flex-wrap:nowrap; }
+.preset-choice>span { display:flex; gap:4px; min-width:0; }
+.preset-info select { max-width:100%; min-width:0; }
+.preset-rating img { width:20px; height:20px; }
+.editor-shell .animation-presets .preset-fields :is(select,input:not([type=checkbox])),
+.editor-shell .animation-presets .preset-name input {
+  width:100%; min-width:0; margin:0; border-radius:4px; height:28px; padding:3px 7px;
+  background:var(--control); border:1px solid var(--border); color:var(--text); font-size:12px;
+}
+.editor-shell .animation-presets .preset-fields input[type=number] { color:var(--accent); font-family:var(--menu-list-font); }
+.editor-shell .animation-presets input[hidden] { display:none; }
+.editor-shell .animation-presets .preset-check { display:flex; gap:7px; align-items:center; }
+.editor-shell .animation-presets .preset-check input { width:14px; height:14px; padding:0; margin:0; flex:none; }
+.animation-presets .preset-info,.animation-presets .preset-name {
+  padding:11px 18px; min-height:48px; background:var(--bg); color:var(--muted); font-size:12px; column-gap:15px;
+}
+.animation-presets .preset-info strong { color:var(--selected-text); font-weight:500; }
+.animation-presets .preset-info button { margin-left:auto; }
+.editor-shell .animation-presets .preset-name input { flex:1; }
+.animation-presets footer { padding:12px 16px; margin:0; justify-content:flex-end; border-top:1px solid var(--border); letter-spacing:normal; }
+.animation-presets footer .ui-button:first-child:nth-last-child(3) { margin-right:auto; }
+.animation-presets :is(p[role=status],p[role=alert]) { margin:6px 18px; overflow-wrap:anywhere; }
+.animation-presets p[role=alert] { color:#ff9d89; }
+.animation-presets .preset-confirm { width:min(405px,92vw); padding:20px; border-radius:8px; }
+.animation-presets .preset-confirm h3 { margin:0; font-size:15px; }
+.animation-presets .preset-confirm .dialog-actions { margin-top:18px; }
+@media (max-width:570px) {
+  .preset-main { grid-template-columns:1fr; gap:10px; padding:12px; }
+  .preset-screen { max-width:158px; }
+}
+
+.animation-presets .preset-tabs .preset-switch-link { margin-left:auto; color:var(--text); }
+.legacy-moves button.move-button[aria-pressed=true], .timeline-segment[aria-pressed=true] {
+  box-shadow:inset 0 0 0 1px var(--accent); background:var(--active, #294762); color:var(--selected-text);
+}
+.animation-presets .switch-tools,.animation-presets .switch-legend,.switch-legend>div,
+.animation-presets .switch-tools label,.switch-legend>span,.switch-grid label,.switch-defaults label {
+  display:flex; align-items:center; gap:6px; min-width:0;
+}
+.animation-presets .switch-tools,.animation-presets .switch-legend {
+  padding:12px 16px; gap:8px 15px; flex-wrap:wrap; color:var(--muted); font-size:12px;
+}
+.animation-presets .switch-tools>:last-child,.switch-legend>div,.animation-presets .preset-info>.preset-check { margin-left:auto; }
+.animation-presets .switch-tools label { flex-wrap:wrap; }
+.animation-presets .switch-tools select { max-width:100%; }
+.switch-scroll { margin:0 16px; border:1px solid var(--border); border-radius:5px; overflow:auto; max-height:52vh; }
+.switch-grid { width:100%; border-collapse:separate; border-spacing:0; font-size:12px; }
+.switch-grid :is(td,th) { padding:0; border-bottom:1px solid var(--border); text-align:left; font-weight:400; }
+.switch-grid thead th { position:sticky; top:0; z-index:2; background:var(--control); }
+.switch-grid th:first-child { position:sticky; left:0; z-index:1; min-width:136px; border-right:1px solid var(--border); background:var(--panel,#232323); }
+.switch-grid thead th:first-child { z-index:3; }
+.switch-grid tbody tr:last-child>* { border-bottom:0; }
+.switch-grid th label { min-height:28px; padding:4px 9px; white-space:nowrap; }
+.switch-grid thead th:not(:first-child) label { justify-content:center; min-height:36px; font:11px var(--menu-list-font); gap:4px; padding-inline:4px; }
+.switch-grid th label:has(:checked),.switch-grid th[data-range=true] { background:color-mix(in srgb,var(--accent) 14%,transparent); color:var(--accent); }
+.editor-shell .switch-grid input[type=checkbox] { width:13px; height:13px; margin:0; padding:0; }
+.switch-grid td { min-width:50px; padding:3px; background:var(--bg); }
+.switch-grid tr { --tint:#9fc6f5; }
+.switch-grid tr:is([data-effect=attack],[data-effect=hit],[data-effect=check]) { --tint:#fba886; }
+.switch-grid tr[data-effect^=nag],.switch-grid tr[data-effect=particles] { --tint:#c9abee; }
+.switch-grid tr:is([data-effect=move],[data-effect=promotion],[data-effect=capture],[data-effect=highlight]) { --tint:#8dd9b7; }
+.switch-grid td>span {
+  height:21px; border-radius:3px; display:flex; align-items:center; justify-content:center; color:var(--tint);
+  background:color-mix(in srgb,var(--tint) 22%,transparent);
+}
+.switch-grid td>span[data-empty=true][data-on=true] { color:var(--muted); opacity:.52; background:none; }
+.switch-grid td>span[data-on=false] { background:repeating-linear-gradient(120deg,transparent 0 4px,#80808030 4px 6px); color:var(--muted); }
+.switch-grid td>span[data-guard=true] { color:var(--muted); }
+.switch-grid td>span[data-suppressed=true]:not([data-change=true]),.switch-defaults label[data-suppressed=true] { opacity:.6; }
+.switch-grid td>span[data-change=true],.switch-legend i { box-shadow:inset 0 0 0 1.5px var(--accent); color:var(--accent); }
+.switch-legend i { width:17px; height:12px; border-radius:2px; }
+.animation-presets .switch-legend { padding-block:8px; gap:7px 12px; }
+.animation-presets .switch-defaults { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr)); gap:0 26px; padding:0 16px 16px; }
+.switch-defaults label { border-top:1px solid var(--border); justify-content:space-between; min-height:40px; font-size:13px; }
+.editor-shell .switch-defaults input[type=checkbox] {
+  appearance:none; position:relative; width:30px; height:17px; border:none; padding:0; border-radius:12px;
+  background:var(--muted); flex:none;
+}
+.editor-shell .switch-defaults input:checked { background:var(--accent); }
+.switch-defaults input::after { content:''; position:absolute; left:3px; top:3px; border-radius:50%; width:11px; height:11px; background:var(--bg); }
+.switch-defaults input:checked::after { left:16px; }

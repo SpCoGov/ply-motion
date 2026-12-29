@@ -1,0 +1,36 @@
+.assets-panel .media-bin { margin-bottom:14px; padding-bottom:14px; border-bottom:1px solid var(--border); }
+.media-bin-header,.media-bin-item,.media-bin-thumb { display:flex; align-items:center; }
+.media-bin-header { margin-bottom:7px; gap:7px; min-height:26px; }
+.media-bin-header > span,.media-bin-info small { color:var(--muted); font-size:11px; }
+.media-bin-header .ui-button { margin-left:auto; }
+.media-bin-empty {
+  display:flex; width:100%; align-items:center; justify-content:center; gap:7px; padding:20px 4px;
+  border:1px dashed #555; border-radius:4px; background:transparent; color:var(--muted); font-size:12px;
+}
+.media-bin-empty:hover { color:var(--accent); border-color:var(--accent); }
+.assets-panel.media-drop-active,.dv-tab.media-drop-active { outline:2px solid var(--accent); outline-offset:-2px; }
+.media-bin-items { margin:0; padding:0; list-style:none; }
+.media-bin-item { gap:3px; padding:6px 3px; min-height:48px; border-radius:3px; cursor:grab; }
+.media-bin-item:hover,.media-bin-item:focus-within { background:var(--control); }
+.media-bin-item[data-dragging] { background:#304d69; }
+.media-bin-thumb { justify-content:center; flex:0 0 38px; height:32px; border-radius:3px; margin-right:6px; background:#171717; }
+.media-bin-thumb img { width:38px; height:32px; object-fit:contain; pointer-events:none; }
+.media-bin-item[data-kind=audio] .media-bin-thumb { background:#233c34; color:#97d9b8; }
+.media-bin-info { flex:1; min-width:0; overflow-wrap:anywhere; line-height:1.4; font-size:12px; }
+.media-bin-info small { display:block; font-variant-numeric:tabular-nums; }
+.media-bin-item .ui-button { --button-size:22px; color:var(--muted); }
+.assets-panel .media-piece-heading { display:block; margin-bottom:10px; }
+.media-drop-guide {
+  --guide:#80bfff; position:absolute; inset-block:0; width:1px; z-index:6;
+  pointer-events:none; color:var(--guide); background:currentColor;
+}
+.media-drop-guide[data-audio=true] { --guide:#72d9ad; }
+.media-drop-guide[data-invalid=true] { --guide:#ff9085; }
+.media-drop-guide span {
+  position:sticky; top:3px; display:block; width:max-content; transform:translateX(-50%);
+  background:var(--guide); color:#151515; padding:2px 5px; border-radius:2px; font:11px var(--menu-list-font);
+}
+.media-drop-guide i {
+  position:absolute; left:0; border:1px solid currentColor; border-radius:3px;
+  background:color-mix(in srgb, currentColor 22%,transparent);
+}

@@ -1,83 +1,62 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ComponentProps, type ReactNode } from 'react';
-import { seekTime, selectObject, selectTimelineItems, setFollow, beginEdit, scheduleDrag, finishEdit, editProject, undoEdit, copyClips, deleteTimelineSelection, selectKey, stepFrame } from '../app.ts';
-import { locateTime, snapTime } from '../lib/playback.ts';
+import { tr, localizedTable } from '../lib/i18n.ts';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { selectCamera, selectObject, selectTimelineItems, setFollow } from '../app/selection.ts';
+import { seekTime } from '../app/transport.ts';
+import { beginEdit, scheduleDrag, finishEdit, editProject, deleteTimelineSelection } from '../app/edits.ts';
+import { shortcutCommand, useShortcuts } from './shortcut-store';
+import { snapToBoundary } from '../lib/playback.ts';
 import { useEditor, type Clip } from './store';
-import { editable, removable, copyable, clipTimeLimit, trackState, trackParent, effectTrack, propertyTrack } from '../lib/editing.ts';
-import { MaterialIcon as Icon } from './ui/material-icon';
+import { editable, clipTimeLimit, trackState, effectTrack, clipTrack } from '../lib/editing.ts';
+import { Button } from './ui/button';
+import { NumberField } from './ui/number-field';
+import type { SceneRenderer } from './layer-headers';
+import { TrackRow } from './track-row';
+import { effectNames as names, objectName } from '../lib/chess-labels.ts';
+import { pieceSource } from '../lib/board.ts';
+import type { Color, PieceSymbol } from '../lib/types.ts';
 import { TimelineScrollbar } from './timeline-scrollbar';
+import { WorkAreaBar, WorkAreaFields, WorkAreaTools } from './work-area';
+import { workBounds } from '../lib/work-area';
 import { projectTimeMap } from '../lib/project.ts';
-import { soundWaveforms, type SoundBuffers } from '../lib/audio.ts';
-import { AudioWaveform } from './audio-waveform';
-import { configuredAsset, audioPieceKey } from '../lib/assets.ts';
+import { activeAudioIds, soundBuffers, type SoundBuffers } from '../lib/audio.ts';
+import { AudioMeter } from './audio-meter';
+import { AnnotationTrack, type AnnotationView } from './annotation-track';
 import { CameraTracks } from './camera-tracks';
 import { MusicTrack } from './music-track';
+import { useTimelineMedia } from './timeline-media';
+import { MoveSegments } from './move-segments';
+import { showClipMenu, showTimeMenu } from './timeline-menu';
 
 const LABEL = 150;
-export const names: Record<string, string> = { move: '走子', capture: '吃子', promotion: '升变', nag: 'NAG 入场', 'nag-exit': 'NAG 退场',
-  previous: '局面', target: '目标', land: '落子', sound: '音效', settle: '落定', check: '将军', hit: '受击', relation: '关系',
-  'relation-square': '路径进入', 'relation-exit': '路径退场', gift: '战术', result: '终局', winner: '获胜' };
-const pieces: Record<string, string> = { k: '王', q: '后', r: '车', b: '象', n: '马', p: '兵' };
-export const objectName = (object: { kind: string; color?: string; initialType?: string; initialSquare?: string }) => object.kind === 'audio' ? 'A1' : object.kind === 'board' ? '棋盘' : `${object.color === 'w' ? '白' : '黑'}${pieces[object.initialType!] || ''} · ${object.initialSquare}`;
-const clipName = (clip: Clip) => clip.effect === 'sound' ? clip.params.sound === 'capture' ? '吃子音效' : '走子音效' : names[clip.effect];
+const groups = localizedTable(() => ({ w: tr('chess.whitePieces'), b: tr('chess.blackPieces') }));
+const clipName = (clip: Clip) => clip.effect === 'sound' ? clip.params.sound === 'capture' ? tr('audio.captureSound') : tr('audio.moveSound') : names[clip.effect];
 
-export function TrackRow({ track, label, header, children, ...props }: ComponentProps<'div'> & { track: string; label: string; header: ReactNode }) {
-  const key = `plymotion.track-height.v1:${track}`, min = 28, max = 240;
-  const [height, setHeight] = useState(() => {
-    try { const value = Number(localStorage.getItem(key)); return Number.isFinite(value) && value >= min && value <= max ? Math.round(value) : 36; }
-    catch { return 36; }
-  });
-  const drag = useRef<{ y: number; height: number; value: number } | null>(null);
-  const change = (value: number, save = true) => {
-    value = Math.max(min, Math.min(max, Math.round(value))); setHeight(value);
-    if (save) { try { localStorage.setItem(key, String(value)); } catch { /* Keep the height for this session. */ } }
-    return value;
+function Timecode() {
+  const time = useEditor(s => s.timeMs), duration = useEditor(s => s.durationMs);
+  const seek = (seconds: number) => {
+    // A decimal like 1.019 must land on 1019 ms, not just before the boundary.
+    const ms = seconds * 1000;
+    seekTime(Math.abs(ms - Math.round(ms)) < 1e-7 ? Math.round(ms) : ms);
+    window.dispatchEvent(new Event('plymotion-reveal-time'));
   };
-  const cancel = () => { if (drag.current) { setHeight(drag.current.height); drag.current = null; } };
-  return <div {...props} className={`timeline-row ${props.className || ''}`} style={{ ...props.style, height }}>
-    <div className="track-name">{header}<div className="track-resize" role="separator" tabIndex={0} aria-orientation="horizontal"
-      aria-label={`调整 ${label} 轨道高度`} aria-valuemin={min} aria-valuemax={max} aria-valuenow={height} aria-valuetext={`${height} 像素`}
-      title="上下拖动调整高度；双击恢复默认；方向键微调"
-      onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); e.currentTarget.focus();
-        drag.current = { y: e.clientY, height, value: height }; e.currentTarget.setPointerCapture(e.pointerId); }}
-      onPointerMove={e => { if (drag.current) drag.current.value = change(drag.current.height + e.clientY - drag.current.y, false); }}
-      onPointerUp={() => { if (drag.current) { change(drag.current.value); drag.current = null; } }} onPointerCancel={cancel} onLostPointerCapture={cancel}
-      onDoubleClick={e => { e.preventDefault(); e.stopPropagation(); change(36); }}
-      onKeyDown={e => {
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); return; }
-        const step = e.shiftKey ? 16 : 4, value = { ArrowUp: height - step, ArrowDown: height + step, Home: min, End: max }[e.key];
-        if (value !== undefined) { e.preventDefault(); e.stopPropagation(); change(value); }
-      }} /></div>{children}
+  return <div className="timeline-transport" role="group" aria-label={tr('timeline.timecode')}>
+    <NumberField id="timePosition" label={tr('playback.time')}
+      value={time / 1000} min={0} max={Math.ceil(duration) / 1000} digits={3} step={.001} dragStep={.05} change={seek} cancel={seek} />
+    <span aria-hidden="true">/</span><output aria-label={tr('timeline.totalDuration')}>{tr('unit.shortSeconds', { value: (duration / 1000).toFixed(3) })}</output>
   </div>;
 }
 
-export function TrackControls({ id, label, audio = false }: { id: string | string[]; label: string; audio?: boolean }) {
-  const project = useEditor(s => s.project)!, ids = Array.isArray(id) ? id : [id], states = ids.map(key => trackState(project, key));
-  const state = { locked: states.some(s => s.locked), hidden: states.some(s => s.hidden), muted: states.some(s => s.muted) }, parent = trackParent(project, ids[0]);
-  const inherited = parent ? trackState(project, parent) : { locked: false, hidden: false, muted: false };
-  const toggle = (key: 'locked' | 'hidden' | 'muted') => editProject(edits => {
-    const settings = edits.trackStates ||= {}; for (const id of ids) settings[id] = { ...settings[id], [key]: !state[key] };
-  });
-  const output = audio ? 'muted' : 'hidden';
-  const lockLabel = `${state.locked ? '解锁' : '锁定'} ${label}`, outputLabel = `${audio ? state.muted ? '取消静音' : '静音' : state.hidden ? '显示' : '隐藏'} ${label}`;
-  return <span className="track-controls"><button className="track-control" aria-label={lockLabel} title={inherited.locked ? '父轨道已锁定' : lockLabel} aria-pressed={state.locked} disabled={inherited.locked} onClick={() => toggle('locked')}><Icon name={state.locked ? 'lock' : 'lock_open'} size={16} /></button>
-    <button className="track-control" aria-label={outputLabel} title={outputLabel} aria-pressed={state[output]} disabled={inherited[output]} onClick={() => toggle(output)}><Icon name={audio ? state.muted ? 'volume_off' : 'volume_up' : state.hidden ? 'visibility_off' : 'visibility'} size={16} /></button></span>;
-}
-
-function Transport() {
-  const time = useEditor(s => s.timeMs), duration = useEditor(s => s.durationMs), undo = useEditor(s => s.canUndo), redo = useEditor(s => s.canRedo);
-  return <div className="timeline-transport"><button aria-label="撤销" title="撤销 Ctrl+Z" disabled={!undo} onClick={() => undoEdit()}><Icon name="undo" /></button><button aria-label="重做" title="重做 Ctrl+Shift+Z" disabled={!redo} onClick={() => undoEdit(true)}><Icon name="redo" /></button>
-    <input id="timePosition" aria-label="播放时间（毫秒）" type="number" min={0} max={duration} step="any" value={Number(time.toFixed(4))} onChange={e => { if (Number.isFinite(e.target.valueAsNumber)) seekTime(e.target.valueAsNumber); }} /><span>ms</span><output aria-label="时间码">{(time / 1000).toFixed(3)} / {(duration / 1000).toFixed(3)} s</output></div>;
-}
-
 export function TimelinePanel() {
+  const snap = useShortcuts(s => s.snap);
   const project = useEditor(s => s.project)!, ply = useEditor(s => s.ply);
   const chesscom = useEditor(s => s.chesscom);
+  const pieceIcon = (type: PieceSymbol, color: Color) => <img className="piece-icon" src={pieceSource(type, color, chesscom)} alt="" draggable={false} />;
   const [waveforms, setWaveforms] = useState<SoundBuffers>({});
   const selected = useEditor(s => s.selectedObjectId), selectedClips = useEditor(s => s.selectedClipIds), follow = useEditor(s => s.follow);
   const selectedBeats = useEditor(s => s.selectedBeatTimes);
-  const propertyTarget = useEditor(s => s.propertyTarget);
-  const [zoomScale, setScale] = useState(.12), [scope, setScope] = useState('all');
-  const [open, setOpen] = useState<Set<string>>(() => new Set(['scene']));
+  const [zoomScale, setScale] = useState(.12), [scope, setScope] = useState<'all' | 'move'>('all');
+  const [heldView, holdView] = useState<AnnotationView | null>(null);
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [view, setView] = useState({ left: 0, width: 1000 });
   const scroll = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null), ruler = useRef<HTMLDivElement>(null);
   const dragging = useRef(false), zoomAnchor = useRef<{ time: number; x: number } | null>(null);
@@ -89,35 +68,59 @@ export function TimelinePanel() {
   const model = useMemo(() => {
     const map = projectTimeMap(project);
     const byMove = new Map(project.segments.map(s => [s.id, [] as typeof project.clips]));
-    for (const clip of project.clips) if (clip.moveId !== null) byMove.get(clip.moveId)!.push(clip);
-    return { map, byMove };
+    const starts = new Map(project.segments.map((s, i) => [s.id, map.ranges[i].start]));
+    const independent = [];
+    for (const clip of project.clips) {
+      // A deferred badge exit can be visible long after its source segment has scrolled away.
+      if (clip.moveId === null || clip.spanControlled) independent.push({ ...clip, at: (starts.get(clip.moveId ?? '') ?? 0) + clip.startMs });
+      else byMove.get(clip.moveId)!.push(clip);
+    }
+    return { map, byMove, independent };
   }, [project]);
   const current = model.map.ranges[Math.max(0, ply - 1)];
-  const start = scope === 'move' ? current?.start || 0 : 0;
-  const duration = scope === 'move' ? (current?.end || 0) - start : model.map.duration;
+  const start = heldView?.start ?? (scope === 'move' ? current?.start || 0 : 0);
+  const duration = heldView?.duration ?? (scope === 'move' ? (current?.end || 0) - start : model.map.duration);
+  const area = project.edits.workArea, bounds = workBounds(area, model.map.duration);
   const viewport = Math.max(1, view.width - LABEL);
-  const minScale = viewport / Math.max(1, duration), maxScale = Math.max(.4, minScale * 32);
-  const scale = Math.max(minScale, Math.min(maxScale, zoomScale));
-  const width = Math.max(viewport, duration * scale);
-  const visibleFrom = Math.min(Math.max(0, duration - viewport / scale), view.left / scale);
-  const visibleTo = Math.min(duration, visibleFrom + viewport / scale);
-  const minSpan = Math.min(duration, Math.max(viewport / maxScale, duration * 28 / viewport));
+  // Keep space to extend the end while keeping the last clip visible at maximum scroll.
+  const tailPixels = scope === 'all' ? viewport / 11 : 0;
+  const minScale = (viewport - tailPixels) / Math.max(1, duration), maxScale = Math.max(.4, minScale * 32);
+  const scale = heldView?.scale ?? Math.max(minScale, Math.min(maxScale, zoomScale));
+  const extent = duration + tailPixels / scale;
+  const width = Math.max(viewport, extent * scale);
+  const visibleFrom = Math.min(Math.max(0, extent - viewport / scale), view.left / scale);
+  const visibleTo = Math.min(extent, visibleFrom + viewport / scale);
+  const minSpan = Math.min(extent, Math.max(viewport / maxScale, extent * 28 / viewport));
   const leftTime = start + Math.max(0, view.left - 20) / scale;
   const rightTime = start + (view.left + view.width - LABEL + 20) / scale;
+  const beats = trackState(project, 'beats').hidden ? [] : project.edits.beats || [];
+  const rulerBeats = beats.filter(t => t >= leftTime && t <= rightTime && t <= start + duration);
   const ranges = model.map.ranges.filter(r => r.end >= leftTime && r.start <= rightTime && r.end > start && r.start < start + duration);
   const clips = [...ranges.flatMap(range => model.byMove.get(project.segments[range.index].id)!.map(clip => ({ ...clip, at: range.start + clip.startMs }))),
-    ...project.clips.filter(c => c.moveId === null).map(c => ({ ...c, at: c.startMs }))]
+    ...model.independent]
     .filter(clip => clip.effect !== 'land' && !clip.hidden && clip.at + clip.durationMs >= start && clip.at <= start + duration && (clip.at + clip.durationMs >= leftTime && clip.at <= rightTime || clipDrag.current?.clips.some(c => c.id === clip.id)));
   const toggle = (id: string) => setOpen(values => { const next = new Set(values); next.has(id) ? next.delete(id) : next.add(id); return next; });
+  const focus = useEditor(s => s.inspection);
+  useLayoutEffect(() => {
+    if (focus?.kind !== 'shakes' && focus?.kind !== 'camera') return;
+    const area = scroll.current!, track = area.querySelector<HTMLElement>('[data-track-id="camera"]');
+    if (!track) return;
+    const target = focus.kind === 'shakes' ? track.querySelector<HTMLElement>('[data-shake-id="' + CSS.escape(focus.ids.at(-1)!) + '"]') : null;
+    const row = (target ?? track).getBoundingClientRect(), bounds = area.getBoundingClientRect();
+    const top = bounds.top + ruler.current!.parentElement!.clientHeight;
+    if (row.top < top) area.scrollTop += row.top - top;
+    else if (row.bottom > bounds.bottom) area.scrollTop += row.bottom - bounds.bottom + 4;
+  }, [focus]);
+  const audioIds = [...activeAudioIds(project.edits)].join(',');
   useEffect(() => {
     let active = true;
     setWaveforms({});
-    soundWaveforms(chesscom, project).then(buffers => { if (active) setWaveforms(buffers); }).catch(console.error);
+    soundBuffers(project).then(buffers => { if (active) setWaveforms(buffers); }).catch(console.error);
     return () => { active = false; };
-  }, [chesscom, project.edits.assets]);
+  }, [project.edits.assets, audioIds]);
   useEffect(() => {
     const object = project.objects.find(o => o.id === selected);
-    if (object) setOpen(values => new Set([...values, object.group, object.id]));
+    if (object && object.kind !== 'audio') setOpen(values => new Set([...values, object.group, object.id]));
   }, [selected]);
   useLayoutEffect(() => {
     if (!selected) return;
@@ -145,9 +148,10 @@ export function TimelinePanel() {
       const state = useEditor.getState(), x = (state.timeMs - start) * scale;
       if (head.current) { head.current.style.left = `${LABEL + x}px`; head.current.hidden = x < 0 || state.timeMs > start + duration; }
       ruler.current?.setAttribute('aria-valuenow', String(state.timeMs));
-      ruler.current?.setAttribute('aria-valuetext', `${(state.timeMs / 1000).toFixed(3)} 秒`);
+      ruler.current?.setAttribute('aria-valuetext', tr('time.secondsLabel', { value: (state.timeMs / 1000).toFixed(3) }));
       const el = scroll.current!;
-      if (state.playing && state.follow && !dragging.current && (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - LABEL - 40)) el.scrollLeft = Math.max(0, x - 40);
+      const revealBeat = !state.playing && !state.editing && state.selectedBeatTimes.includes(state.timeMs);
+      if ((state.playing && state.follow || revealBeat) && !dragging.current && (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - LABEL - 40)) el.scrollLeft = Math.max(0, x - 40);
     };
     update(); return useEditor.subscribe(update);
   }, [scale, start, duration]);
@@ -160,6 +164,12 @@ export function TimelinePanel() {
   const setViewport = (from: number, to: number) => {
     if (to <= from) return;
     setFollow(false);
+    if (from === 0 && to === extent) {
+      zoomAnchor.current = null;
+      scroll.current!.scrollLeft = 0;
+      setScale(0);
+      return;
+    }
     const nextScale = viewport / (to - from);
     if (Math.abs(nextScale - scale) < 1e-10) scroll.current!.scrollLeft = from * scale;
     else { zoomAnchor.current = { time: start + from, x: 0 }; setScale(nextScale); }
@@ -173,25 +183,53 @@ export function TimelinePanel() {
       } else if (follow) setFollow(false);
     };
     el.addEventListener('wheel', wheel, { passive: false });
-    return () => el.removeEventListener('wheel', wheel);
-  }, [scale, start, follow, viewport, minSpan]);
+    const keyboardZoom = (event: Event) => {
+      const command = (event as CustomEvent).detail;
+      if (command === 'fit') { setViewport(0, extent); return; }
+      const x = (useEditor.getState().timeMs - start) * scale - el.scrollLeft;
+      zoom(scale * (command === 'zoomIn' ? 1.25 : .8), x < 0 || x > viewport ? viewport / 2 : x);
+    };
+    window.addEventListener('plymotion-zoom', keyboardZoom);
+    const reveal = () => {
+      const x = (useEditor.getState().timeMs - start) * scale;
+      if (x < el.scrollLeft + 15 || x > el.scrollLeft + viewport - 15) el.scrollLeft = Math.max(0, x - viewport / 2);
+    };
+    window.addEventListener('plymotion-reveal-time', reveal);
+    return () => { el.removeEventListener('wheel', wheel); window.removeEventListener('plymotion-zoom', keyboardZoom); window.removeEventListener('plymotion-reveal-time', reveal); };
+  }, [scale, start, follow, viewport, minSpan, extent]);
+  const timeAt = (x: number, alt = false, limit = duration) => {
+    const el = scroll.current!, offset = x - el.getBoundingClientRect().left - LABEL + el.scrollLeft;
+    const raw = start + offset / scale;
+    const time = snap && !alt ? snapToBoundary(raw, project.output.fps, scale, rulerBeats) : raw;
+    return Math.max(start, Math.min(start + limit, time));
+  };
+  const mediaDrop = useTimelineMedia(start, scale, LABEL, (x, alt) => timeAt(x, alt, extent));
   const drag = (event: PointerEvent<HTMLDivElement>) => {
     const el = scroll.current!, rect = el.getBoundingClientRect();
     if (event.clientX > rect.right - 16) el.scrollLeft += 24;
     else if (event.clientX < rect.left + LABEL + 16) el.scrollLeft -= 24;
-    seekTime(Math.max(start, Math.min(start + duration, snapTime(start + (event.clientX - rect.left - LABEL + el.scrollLeft) / scale, project.output.fps))));
+    seekTime(timeAt(event.clientX, event.altKey));
+  };
+  const pickClip = (clip: typeof clips[number], additive: boolean) => {
+    selectObject(clip.objectId, clip.id, additive);
+    // Seeking a deselected clip can switch the inspector back to its move.
+    if (!additive || !selectedClips.includes(clip.id)) seekTime(clip.at);
   };
   const startClip = (event: PointerEvent<HTMLButtonElement>, clip: typeof clips[number]) => {
     if (event.button !== 0) return;
     event.stopPropagation();
     const additive = event.shiftKey || event.ctrlKey || event.metaKey;
-    if (additive || !selectedClips.includes(clip.id)) selectObject(clip.objectId, clip.id, additive);
-    if (additive || !editable(clip, project)) { seekTime(clip.at); return; }
+    if (additive || !editable(clip, project)) { pickClip(clip, additive); return; }
+    if (!selectedClips.includes(clip.id)) selectObject(clip.objectId, clip.id);
     const mode = (event.target as HTMLElement).dataset.edge || 'move';
     const selected = mode === 'move' ? project.clips.filter(c => useEditor.getState().selectedClipIds.includes(c.id) && editable(c, project) && (c.moveId === null) === (clip.moveId === null)) : [clip];
     beginEdit(); setFollow(false); event.currentTarget.setPointerCapture(event.pointerId);
-    clipDrag.current = { x: event.clientX, scroll: scroll.current!.scrollLeft, mode, clips: selected, active: clip, scale, moved: false,
-      boundaries: project.clips.filter(c => c.moveId === clip.moveId && !selected.some(s => s.id === c.id)).flatMap(c => [c.startMs, c.startMs + c.durationMs]) };
+    const boundaries = project.clips.filter(c => c.moveId === clip.moveId && !selected.some(s => s.id === c.id)).flatMap(c => [c.startMs, c.startMs + c.durationMs]);
+    // Clip coordinates are relative to the move. Snap a dragged chess move's
+    // landing to a beat, and other clips (e.g. sound) by their leading edge.
+    const origin = clip.at - clip.startMs + (mode === 'move' && clip.effect === 'move' ? clip.durationMs : 0);
+    for (const beat of beats) boundaries.push(beat - origin);
+    clipDrag.current = { x: event.clientX, scroll: scroll.current!.scrollLeft, mode, clips: selected, active: clip, scale, moved: false, boundaries };
   };
   const moveClip = (event: PointerEvent<HTMLButtonElement>) => {
     const d = clipDrag.current, el = scroll.current!; if (!d || !useEditor.getState().editing) return;
@@ -202,10 +240,7 @@ export function TimelinePanel() {
     else if (event.clientX < rect.left + LABEL + 16) el.scrollLeft -= 20;
     let delta = (event.clientX - d.x + el.scrollLeft - d.scroll) / d.scale;
     const anchor = d.mode === 'right' ? d.active.startMs + d.active.durationMs : d.active.startMs;
-    let target = snapTime(anchor + delta, project.output.fps);
-    const near = d.boundaries.filter(t => Math.abs(t - target) * d.scale < 5).sort((a, b) => Math.abs(a - target) - Math.abs(b - target))[0];
-    if (!event.altKey && near !== undefined) target = near;
-    delta = target - anchor;
+    if (snap && !event.altKey) delta = snapToBoundary(anchor + delta, project.output.fps, d.scale, d.boundaries) - anchor;
     const frame = 1000 / project.output.fps;
     if (d.mode === 'move') delta = Math.max(-Math.min(...d.clips.map(c => c.startMs)), Math.min(delta, ...d.clips.map(c => clipTimeLimit(c) - c.startMs - c.durationMs)));
     else if (d.mode === 'left') delta = Math.max(-d.active.startMs, Math.min(delta, d.active.durationMs - frame));
@@ -238,17 +273,23 @@ export function TimelinePanel() {
   useEffect(() => () => endSelection(true), [project, scale, start, open]);
   const startSelection = (event: PointerEvent<HTMLDivElement>) => {
     const el = event.currentTarget, r = el.getBoundingClientRect();
+    if (event.button === 0 && (event.target as Element).matches('.camera-lane, .camera-keys')) {
+      event.preventDefault(); el.focus({ preventScroll: true });
+      selectCamera();
+      return;
+    }
     if (event.button !== 0 || event.clientX < r.left + LABEL || event.clientX >= r.left + el.clientWidth || (event.target as Element).closest('button,input,select,.track-name,.timeline-ruler,.timeline-playhead')) return;
     event.preventDefault(); el.focus({ preventScroll: true }); setFollow(false);
     const content = el.querySelector('.timeline-content')!.getBoundingClientRect();
     const starts = new Map(project.segments.map((s, i) => [s.id, model.map.ranges[i].start]));
     // Include offscreen time ranges so edge scrolling works with virtualized clip buttons.
-    const candidates = project.clips.filter(c => c.effect !== 'land' && !c.hidden && !trackState(project, effectTrack(c.objectId, c.effect)).locked)
+    const candidates = project.clips.filter(c => c.effect !== 'land' && !c.hidden && !trackState(project, clipTrack(project, c)).locked)
       .map(c => ({ clip: c, at: (c.moveId ? starts.get(c.moveId)! : 0) + c.startMs }))
       .filter(c => c.at + c.clip.durationMs >= start && c.at <= start + duration);
     const targets: NonNullable<typeof selectionDrag.current>['targets'] = [...el.querySelectorAll<HTMLElement>('[data-clip-object]')].flatMap(lane => {
       const row = lane.getBoundingClientRect();
-      return candidates.filter(c => c.clip.objectId === lane.dataset.clipObject && (!lane.dataset.clipEffect || c.clip.effect === lane.dataset.clipEffect)).map(({ clip, at }) => {
+      return candidates.filter(c => c.clip.objectId === lane.dataset.clipObject &&
+        (!lane.dataset.audioTrack || (project.edits.audio?.[c.clip.id]?.trackId ?? 'audio:sfx') === lane.dataset.audioTrack) && (!lane.dataset.clipEffect || c.clip.effect === lane.dataset.clipEffect)).map(({ clip, at }) => {
         const left = row.left - content.left + (at - start) * scale;
         return { id: clip.id, left, right: left + Math.max(3, clip.durationMs * scale), top: row.top - content.top + 5, bottom: row.bottom - content.top - 5 };
       });
@@ -277,78 +318,101 @@ export function TimelinePanel() {
     };
     selectionFrame.current = requestAnimationFrame(scrollSelection);
   };
-  const bars = (items: typeof clips, detail: boolean) => items.map(clip => <button key={clip.id} data-clip-id={clip.id}
-    data-locked={trackState(project, effectTrack(clip.objectId, clip.effect)).locked} data-disabled={trackState(project, effectTrack(clip.objectId, clip.effect)).hidden || trackState(project, effectTrack(clip.objectId, clip.effect)).muted}
-    className={`timeline-clip event-${clip.effect}${highlighted.includes(clip.id) ? ' selected' : ''}${clip.kind === 'event' ? ' is-event' : ''}`} aria-pressed={highlighted.includes(clip.id)}
-    aria-label={`${clipName(clip)} ${(clip.at / 1000).toFixed(3)} 秒`} title={`${clipName(clip)} · ${clip.startMs.toFixed(1)} ms · ${clip.durationMs.toFixed(1)} ms`}
-    style={{ left: (clip.at - start) * scale, width: Math.max(clip.durationMs * scale, 3) }}
-    onPointerDown={e => startClip(e, clip)} onPointerMove={moveClip} onPointerUp={() => endClip()} onPointerCancel={() => endClip(true)} onLostPointerCapture={() => endClip(true)}
-    onClick={e => { if (e.detail === 0) { selectObject(clip.objectId, clip.id, e.shiftKey); seekTime(clip.at); } }}>
-    {clip.effect === 'sound' ? <AudioWaveform buffer={waveforms[configuredAsset(project, audioPieceKey(project, clip), clip.params.sound!)?.id || clip.params.sound!]} startMs={clip.at} durationMs={clip.durationMs} offsetMs={project.edits.audio?.[clip.id]?.offsetMs || 0} scale={scale} left={leftTime} right={rightTime} /> : detail && <span>{clipName(clip)}</span>}{editable(clip, project) && (clip.effect !== 'sound' || clip.durationMs * scale >= 18) && <><i className="clip-edge left" data-edge="left" title="调整起点" /><i className="clip-edge right" data-edge="right" title="调整终点" /></>}
-  </button>);
-  const rowState = (id: string) => { const state = trackState(project, id); return { 'data-track-id': id, 'data-locked': state.locked, 'data-disabled': state.hidden || state.muted }; };
-  const tickStep = scale >= .2 ? 250 : scale >= .08 ? 1000 : 5000;
-  const ticks = Array.from({ length: Math.max(0, Math.ceil((rightTime - leftTime) / tickStep) + 1) }, (_, i) => Math.ceil(leftTime / tickStep) * tickStep + i * tickStep).filter(t => t <= start + duration);
+  const bars = (items: typeof clips, detail: boolean) => items.map(clip => {
+    const state = trackState(project, effectTrack(clip.objectId, clip.effect)), active = highlighted.includes(clip.id);
+    const icon = clip.params.piece ? pieceIcon(clip.params.piece.type, clip.params.piece.color) : 'timeline';
+    return <Button variant="plain" icon={icon} key={clip.id} data-clip-id={clip.id} data-locked={state.locked} data-disabled={state.hidden || state.muted}
+      className={`timeline-clip event-${clip.effect}${active ? ' selected' : ''}${clip.kind === 'event' ? ' is-event' : ''}`} aria-pressed={active}
+      aria-label={tr('clip.at', { name: clipName(clip), time: (clip.at / 1000).toFixed(3) })} aria-description={tr('clip.duration', { duration: clip.durationMs.toFixed(1) })}
+      aria-haspopup="menu" onContextMenu={event => showClipMenu(event, clip, clipName(clip))}
+      style={{ left: (clip.at - start) * scale, width: Math.max(clip.durationMs * scale, 3) }}
+      onPointerDown={e => startClip(e, clip)} onPointerMove={moveClip} onPointerUp={() => endClip()} onPointerCancel={() => endClip(true)} onLostPointerCapture={() => endClip(true)}
+      onClick={e => { if (e.detail === 0) pickClip(clip, e.shiftKey || e.ctrlKey || e.metaKey); }}>
+      {detail && clip.effect !== 'sound' && <span>{clipName(clip)}</span>}
+      {editable(clip, project) && (clip.effect !== 'sound' || clip.durationMs * scale >= 18) && <><i className="clip-edge left" data-edge="left" /><i className="clip-edge right" data-edge="right" /></>}
+    </Button>;
+  });
+  const renderScene: SceneRenderer = (row, { grip, actions, moving, onHeightChange }) => {
+    const { id, expanded } = row;
+    const common = { track: id, extraActions: actions, 'data-moving': moving, onHeightChange };
+    if (row.kind === 'group') {
+      const color = id.slice(6) as Color, name = groups[color];
+      return <TrackRow {...common} label={name} className="track-group" header={
+        <Button {...grip} variant="ghost" size="sm" icon={expanded ? 'expand_more' : 'chevron_right'}
+          aria-expanded={expanded} onClick={() => toggle(color)}>{name}</Button>}>
+        <div className="track-lane" />
+      </TrackRow>;
+    }
+    const object = project.objects.find(o => o.id === id)!, label = objectName(object);
+    const items = clips.filter(c => c.objectId === id);
+    return <div className="scene-object" data-parent={row.parent} data-last={row.last} data-expanded={expanded}>
+      <TrackRow {...common} label={label} className={selected === id ? 'selected-track' : ''} data-object-track={id}
+        header={<>
+          <Button variant="ghost" size="sm" icon={expanded ? 'expand_more' : 'chevron_right'} aria-label={tr('common.expand', { label })}
+            aria-expanded={expanded} onClick={() => toggle(id)} />
+          <Button {...grip} variant="ghost" size="sm" icon={object.initialType && object.color ? pieceIcon(object.initialType, object.color) : 'dashboard'}
+            aria-pressed={focus?.kind === 'objects' ? focus.ids.includes(id) : selected === id} onClick={event => selectObject(id, null, event.ctrlKey || event.metaKey || event.shiftKey)}><span>{label}</span></Button>
+        </>}>
+        <div className="track-lane" data-clip-object={expanded ? undefined : id}>
+          {!expanded && bars(items, false)}
+        </div>
+      </TrackRow>
+      {row.effects.map(effect => <TrackRow key={effect} track={effectTrack(id, effect)} label={`${label} ${names[effect]}`}
+        className="effect-row" header={names[effect]} onHeightChange={onHeightChange}>
+        <div className="track-lane" data-clip-object={id} data-clip-effect={effect}>{bars(items.filter(c => c.effect === effect), true)}</div>
+      </TrackRow>)}
+    </div>;
+  };
+  const tickStep = scale >= .2 ? 250 : scale >= .08 ? 1000 : Math.ceil(60 / scale / 5000) * 5000;
+  const ticks = Array.from({ length: Math.max(0, Math.ceil((rightTime - leftTime) / tickStep) + 1) }, (_, i) => Math.ceil(leftTime / tickStep) * tickStep + i * tickStep).filter(t => t <= start + extent);
   return <div className="panel-body timeline-panel" tabIndex={-1} onKeyDown={e => {
     if ((e.target as HTMLElement).closest('input,select')) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endSelection(true); endClip(true); }
     if (selectionDrag.current) return;
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteTimelineSelection(); }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); copyClips(); }
-  }}><div className="timeline-toolbar"><Transport />
-    <label>范围 <select aria-label="时间线范围" value={scope} onChange={e => { setScope(e.target.value); scroll.current!.scrollLeft = 0; }}><option value="all">整盘</option><option value="move">当前走法</option></select></label>
-    <label><input aria-label="跟随播放" type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} />跟随播放</label><button aria-label="复制片段" disabled={!project.clips.some(c => selectedClips.includes(c.id) && editable(c, project) && copyable(c.effect))} onClick={copyClips}><Icon name="content_copy" size={16} />复制</button><button aria-label={selectedBeats.length ? '删除所选项目' : '删除片段'} disabled={(!selectedBeats.length || trackState(project, 'beats').locked) && !project.clips.some(c => selectedClips.includes(c.id) && editable(c, project) && (removable(c.effect) || c.copied))} onClick={deleteTimelineSelection}><Icon name="delete" size={16} />删除</button></div>
-    <div ref={scroll} id="timeline-scroll-area" className="timeline-scroll" tabIndex={-1} title="在空白处拖动框选片段和节拍；Shift/Ctrl 追加选择，Esc 取消" onPointerDown={startSelection}
+  }}><div className="timeline-toolbar"><Timecode />
+    <AudioMeter id="master" />
+    <label><input aria-label={tr('playback.follow')} type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} />{tr('playback.follow')}</label>
+    <WorkAreaFields {...bounds} /></div>
+    <div ref={scroll} id="timeline-scroll-area" className="timeline-scroll" tabIndex={-1} onPointerDown={startSelection} {...mediaDrop.events}
+      onContextMenu={event => {
+        if ((event.target as Element).closest('button,input,select,.track-name')) return;
+        showTimeMenu(event, timeAt(event.clientX, event.altKey, extent), () => setViewport(0, extent), scope, () => {
+          setScope(scope === 'all' ? 'move' : 'all');
+          scroll.current!.scrollLeft = 0;
+        });
+      }}
       onPointerMove={e => { if (selectionDrag.current) { selectionDrag.current.clientX = e.clientX; selectionDrag.current.clientY = e.clientY; updateSelection(); } }}
       onPointerUp={() => endSelection()} onPointerCancel={() => endSelection(true)} onLostPointerCapture={() => endSelection(true)}
       onScroll={e => { setView({ left: e.currentTarget.scrollLeft, width: e.currentTarget.clientWidth }); updateSelection(); }}>
       <div className="timeline-content" style={{ width: width + LABEL }}>
-        <div className="timeline-row timeline-ruler"><span className="track-name">时间 / 秒</span><div ref={ruler} className="track-lane" role="slider" tabIndex={0}
-          aria-label="时间线播放头" aria-valuemin={start} aria-valuemax={start + duration}
-          onKeyDown={e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); if (e.key === 'Home') seekTime(start); else if (e.key === 'End') seekTime(start + duration); else stepFrame(e.key === 'ArrowLeft' ? -1 : 1); } }}
+        {mediaDrop.guide}
+        <div className="timeline-row timeline-ruler">
+          <WorkAreaTools duration={bounds.end - bounds.start} marked={!!area} fit={() => setViewport(0, extent)} />
+          <div ref={ruler} className="track-lane" role="slider" tabIndex={0}
+          aria-label={tr('timeline.playheadLabel')} aria-valuemin={start} aria-valuemax={start + duration}
+          onKeyDown={e => { const command = shortcutCommand(e.nativeEvent); if (command === 'first' || command === 'last') { e.preventDefault(); e.stopPropagation(); seekTime(command === 'first' ? start : start + duration); } }}
           onPointerDown={e => { if (e.button !== 0) return; dragging.current = true; e.currentTarget.setPointerCapture(e.pointerId); drag(e); }}
           onPointerMove={e => { if (dragging.current) drag(e); }} onPointerUp={() => { dragging.current = false; }} onPointerCancel={() => { dragging.current = false; }}>
           {ticks.map(t => <span key={t} style={{ left: (t - start) * scale }}>{(t / 1000).toFixed(tickStep < 1000 ? 2 : 0)}</span>)}
-        </div></div>
-        <TrackRow track="segments" label="走法分段" {...rowState('segments')} header={<><span className="track-label">走法分段 · {project.segments.length}</span><TrackControls id="segments" label="走法分段" /></>}><div className="track-lane">{ranges.map(range => <button key={range.index}
-          className={`timeline-segment${ply === range.index + 1 ? ' active' : ''}`} style={{ left: (range.start - start) * scale, width: (range.end - range.start) * scale }}
-          title={`${range.index + 1}. ${useEditor.getState().moves[range.index].san}`} onClick={() => { seekTime(range.start); selectObject(project.segments[range.index].objectId); }}>
-          {range.index + 1}. {useEditor.getState().moves[range.index].san}</button>)}</div></TrackRow>
-        <CameraTracks start={start} scale={scale} left={leftTime} right={rightTime} selectedBeats={selectionBox ? selectionBox.ids.filter((id): id is number => typeof id === 'number') : selectedBeats} />
-        {['scene', 'w', 'b'].map(group => <div key={group}>
-          <TrackRow track={`group:${group}`} label={group === 'scene' ? '场景' : group === 'w' ? '白方棋子' : '黑方棋子'} className="track-group" {...rowState(`group:${group}`)} header={<><button className="track-label" aria-expanded={open.has(group)} onClick={() => toggle(group)}><Icon name={open.has(group) ? 'expand_more' : 'chevron_right'} size={16} />{group === 'scene' ? '场景' : group === 'w' ? '白方棋子' : '黑方棋子'}</button><TrackControls id={`group:${group}`} label={group === 'scene' ? '场景' : group === 'w' ? '白方棋子' : '黑方棋子'} /></>}><div className="track-lane" /></TrackRow>
-          {open.has(group) && project.objects.filter(o => o.group === group).map(original => {
-            const object = propertyTarget?.object.id === original.id ? propertyTarget.object : original;
-            const items = clips.filter(c => c.objectId === object.id);
-            return <div key={object.id}><TrackRow track={object.id} label={objectName(object)} className={selected === object.id ? 'selected-track' : ''} data-object-track={object.id} {...rowState(object.id)}
-              header={<><button aria-label={`展开 ${objectName(object)}`} aria-expanded={open.has(object.id)} onClick={() => toggle(object.id)}><Icon name={open.has(object.id) ? 'expand_more' : 'chevron_right'} size={16} /></button>
-                <button className="track-label" aria-pressed={selected === object.id} onClick={() => selectObject(object.id)}>{objectName(object)}</button><TrackControls id={object.id} label={objectName(object)} /></>}><div className="track-lane" data-clip-object={object.id}>{bars(items, false)}</div></TrackRow>
-              {open.has(object.id) && ['position', 'scale', 'stretch', 'rotation', 'opacity'].map(property => {
-                const members = property === 'position' ? ['x', 'y'] : [property], keys = members.flatMap(axis => object.tracks?.[axis] || []);
-                if (!keys.length) return null;
-                const label = ({ position: '坐标', scale: '缩放', stretch: '横纵拉伸', rotation: '旋转', opacity: '透明度' } as Record<string, string>)[property];
-                const ids = members.map(axis => propertyTrack(object.id, axis)), states = ids.map(id => trackState(project, id));
-                return <TrackRow key={property} track={propertyTrack(object.id, property)} label={`${objectName(object)} ${label}`} className="effect-row" data-track-id={propertyTrack(object.id, property)} data-locked={states.some(s => s.locked)} data-disabled={states.some(s => s.hidden)}
-                  header={<><span className="track-label">{label}</span><TrackControls id={ids} label={`${objectName(object)} ${label}`} /></>}>
-                  <div className="track-lane">{[...new Set(keys.map(k => k.time))].sort((a, b) => a - b).filter(t => t >= leftTime && t <= rightTime).map(t => <button key={t} className="property-keyframe" style={{ left: (t - start) * scale }} title={`${t.toFixed(1)} ms`} aria-label={`${label}关键帧 ${t}`} onClick={() => { if (selected !== object.id) selectObject(object.id); selectKey(property, t); seekTime(t); }}><Icon name="diamond" size={12} /></button>)}</div>
-                </TrackRow>;
-              })}
-              {open.has(object.id) && [...new Set(project.clips.filter(c => c.objectId === object.id && c.effect !== 'land').map(c => c.effect))].map(effect => <TrackRow key={effect} track={effectTrack(object.id, effect)} label={`${objectName(object)} ${names[effect]}`} className="effect-row" {...rowState(effectTrack(object.id, effect))}
-                header={<><span className="track-label">{names[effect]}</span><TrackControls id={effectTrack(object.id, effect)} label={`${objectName(object)} ${names[effect]}`} /></>}><div className="track-lane" data-clip-object={object.id} data-clip-effect={effect}>{bars(items.filter(c => c.effect === effect), true)}</div></TrackRow>)}
-            </div>;
-          })}
-        </div>)}
-        <TrackRow track="audio:sfx" label="A1" className={`audio-track${selected === 'audio:sfx' ? ' selected-track' : ''}`} data-object-track="audio:sfx" {...rowState('audio:sfx')}
-          header={<><button className="track-label" aria-label="音轨 1" aria-pressed={selected === 'audio:sfx'} onClick={() => selectObject('audio:sfx')}>A1</button><TrackControls id="audio:sfx" label="A1" audio /></>}><div className="track-lane" data-clip-object="audio:sfx">{bars(clips.filter(c => c.moveId === null), true)}</div>
-        </TrackRow>
-        <MusicTrack start={start} scale={scale} left={leftTime} right={rightTime} waveforms={waveforms} />
+          {rulerBeats.map(t => <i key={t} aria-hidden="true" className="ruler-beat" data-selected={selectedBeats.includes(t)} style={{ left: (t - start) * scale }} />)}
+          </div>
+          {scope === 'all' && <WorkAreaBar area={area} duration={model.map.duration} scale={scale} fps={project.output.fps}
+            scroll={scroll} beats={beats} hold={holdView} keepScale={setScale} />}
+        </div>
+        <MoveSegments map={model.map} start={start} duration={duration} scale={scale} left={leftTime} right={rightTime}
+          scroll={scroll} beats={beats} hold={holdView} keepScale={setScale} pieceIcon={pieceIcon} />
+        <AnnotationTrack map={model.map} start={start} duration={duration} scale={scale} left={start + visibleFrom} right={start + visibleTo} scroll={scroll} hold={holdView}
+          openObjects={open} renderScene={renderScene} />
+        <CameraTracks duration={duration} hold={holdView} start={start} scale={scale} left={leftTime} right={rightTime} selectedBeats={selectionBox ? selectionBox.ids.filter((id): id is number => typeof id === 'number') : selectedBeats} />
+        <MusicTrack highlighted={highlighted} hold={holdView} duration={duration} start={start} scale={scale} left={leftTime} right={rightTime} waveforms={waveforms} />
         <div ref={head} className="timeline-playhead" aria-hidden="true"
           onPointerDown={e => { if (e.button !== 0) return; dragging.current = true; e.currentTarget.setPointerCapture(e.pointerId); drag(e); }}
           onPointerMove={e => { if (dragging.current) drag(e); }} onPointerUp={() => { dragging.current = false; }} onPointerCancel={() => { dragging.current = false; }} />
         {selectionBox && <div className="timeline-selection-box" aria-hidden="true" style={{ left: selectionBox.left, top: selectionBox.top, width: selectionBox.width, height: selectionBox.height }} />}
       </div>
     </div>
-    <TimelineScrollbar total={duration} from={visibleFrom} to={visibleTo} minSpan={minSpan} onChange={setViewport} />
+    <TimelineScrollbar total={extent} from={visibleFrom} to={visibleTo} minSpan={minSpan} onChange={setViewport} />
   </div>;
 }
 

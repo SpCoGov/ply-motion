@@ -1,0 +1,50 @@
+[
+  {
+    "id": "sf-19",
+    "kind": "stockfish",
+    "version": "19",
+    "size": 81431614,
+    "archiveSha256": "3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7",
+    "exeSize": 103046300,
+    "exeSha256": "45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0",
+    "entry": "stockfish/stockfish-windows-x86-64-universal.exe",
+    "url": "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-universal.zip",
+    "source": "https://github.com/official-stockfish/Stockfish/tree/sf_19"
+  },
+  {
+    "id": "sf-18",
+    "kind": "stockfish",
+    "version": "18",
+    "size": 76949606,
+    "archiveSha256": "40cc975817e7eee270b03f354810d20956df565420d320f6dd37d454dc81a139",
+    "exeSize": 113997824,
+    "exeSha256": "9bde420202717ce083412027fbfb8c5c935b537591d712be8a8a8bae92f6e8d6",
+    "entry": "stockfish/stockfish-windows-x86-64.exe",
+    "url": "https://github.com/official-stockfish/Stockfish/releases/download/sf_18/stockfish-windows-x86-64.zip",
+    "source": "https://github.com/official-stockfish/Stockfish/tree/sf_18"
+  },
+  {
+    "id": "ffmpeg-9.1",
+    "kind": "ffmpeg",
+    "version": "9.1",
+    "size": 264268459,
+    "archiveSha256": "f9a83be8f97b8989a223a15e4af234accd0842bacf7c126af5a3aae759785e48",
+    "exeSize": 231078400,
+    "exeSha256": "3ab4a9c404504ebff6662d6a48661db952f88ee7fb7d5949a711cad7a763b2cf",
+    "entry": "ffmpeg-9.1-full_build/bin/ffmpeg.exe",
+    "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip",
+    "source": "https://github.com/FFmpeg/FFmpeg/commit/74e4393595"
+  },
+  {
+    "id": "ffmpeg-9.0.2",
+    "kind": "ffmpeg",
+    "version": "9.0.2",
+    "size": 257736868,
+    "archiveSha256": "759d0a9831c436a0eb331ad36f236c06cb04aaa0005da46571f0e9d3d9206f6b",
+    "exeSize": 227823104,
+    "exeSha256": "589e50b766d251afdf181dd664d40bd94407e200b019989fd7468c7d118a28d0",
+    "entry": "ffmpeg-9.0.2-full_build/bin/ffmpeg.exe",
+    "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-full_build.zip",
+    "source": "https://github.com/FFmpeg/FFmpeg/commit/946fcce07b"
+  }
+]

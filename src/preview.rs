@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, PhysicalPosition, PhysicalSize};
 
@@ -28,7 +29,7 @@ pub async fn open_preview(
         || session.len() != 36
         || !session.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
     {
-        return Err("无效的预览窗口请求".into());
+        return Err(tr("preview.invalidRequest").into());
     }
     if let Some(preview) = app.get_webview_window("preview") {
         let mut url = preview.url().map_err(|e| e.to_string())?;
@@ -85,7 +86,9 @@ pub async fn open_preview(
         "preview",
         tauri::WebviewUrl::App(format!("index.html?preview={session}").into()),
     )
-    .title("PlyMotion · 独立镜头预览")
+    .title(tr("preview.windowTitle"))
+    .theme(Some(tauri::Theme::Dark))
+    .background_color(crate::WINDOW_BACKGROUND)
     .inner_size(960., 760.)
     .min_inner_size(320., 240.)
     .center()
@@ -93,6 +96,8 @@ pub async fn open_preview(
     .visible(false)
     .build()
     .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    crate::configure_window(&preview);
     if let Ok(dir) = app.path().app_config_dir() {
         if let Ok(bytes) = std::fs::read(dir.join("preview-window.json")) {
             if let Ok(bounds) = serde_json::from_slice::<Bounds>(&bytes) {
@@ -144,8 +149,14 @@ pub async fn open_preview(
             }
         }
         if matches!(event, tauri::WindowEvent::Destroyed) {
-            if let Some(main) = handle.get_webview_window("main") {
-                let _ = main.eval("window.dispatchEvent(new Event('plymotion-preview-closed'))");
+            if handle
+                .state::<crate::project::ProjectState>()
+                .needs_confirmation()
+            {
+                if let Some(main) = handle.get_webview_window("main") {
+                    let _ =
+                        main.eval("window.dispatchEvent(new Event('plymotion-preview-closed'))");
+                }
             }
         }
     });
@@ -155,7 +166,22 @@ pub async fn open_preview(
 #[tauri::command]
 pub fn close_preview(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "preview" {
-        return Err("此命令只适用于独立预览".into());
+        return Err(tr("preview.detachedOnly").into());
     }
-    window.close().map_err(|e| e.to_string())
+    let Err(error) = window.close() else {
+        return Ok(());
+    };
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::{LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE},
+        };
+        // Close only the preview. Its own event handler persists the bounds.
+        let hwnd = window.hwnd().map_err(|e| format!("{error} ({e})"))?;
+        unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+            .map_err(|e| format!("{error} ({e})"))
+    }
+    #[cfg(not(windows))]
+    Err(error.to_string())
 }

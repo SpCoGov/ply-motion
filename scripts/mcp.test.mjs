@@ -2,16 +2,60 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { PassThrough } from 'node:stream';
+import { createServer } from 'node:net';
+import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { pcmWave } from '../web/lib/video.ts';
-import { startAdapter } from './mcp.mjs';
+import { editorPort, startAdapter } from './mcp.mjs';
 import { MAX_REQUEST_BYTES } from './mcp-input.mjs';
 
 const line = (id, method, params) => JSON.stringify({ jsonrpc: '2.0', method, params, id }) + '\n';
 const init = line(0, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
   + line(undefined, 'notifications/initialized');
+
+test('MCP adapter validates the port even when started outside the editor', () => {
+  assert.equal(editorPort([]), 4174);
+  assert.equal(editorPort(['--port', '65535']), 65535);
+  for (const invalid of ['--port', '0', '-1', '', '123.5', '65536', '1e3', '4180oops']) {
+    assert.throws(() => editorPort(['--port', invalid]), /--port/);
+  }
+});
+
+test('an initialized stdio client stays visible between calls on a custom port and disconnects on stdin EOF', { timeout: 12000 }, async t => {
+  const ready = Promise.withResolvers(), disconnected = Promise.withResolvers();
+  const server = createServer(socket => {
+    const stream = createInterface({ input: socket });
+    stream.once('line', text => {
+      const request = JSON.parse(text);
+      if (request.name === 'client_connected') {
+        socket.once('end', disconnected.resolve);
+        ready.resolve(socket);
+      } else {
+        assert.deepEqual(request, { name: 'get_project', arguments: {} });
+        socket.end('{"result":{"revision":3}}\n');
+      }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const args = [fileURLToPath(new URL('./mcp.mjs', import.meta.url)), '--port', String(server.address().port)];
+  const proc = spawn(process.execPath, args, { windowsHide: true });
+  t.after(() => { if (proc.exitCode === null) proc.kill(); });
+  const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
+  proc.stdin.write(init);
+  assert.equal(JSON.parse((await lines.next()).value).id, 0);
+  const presence = await ready.promise;
+  proc.stdin.write(line(1, 'tools/call', { name: 'get_project' }));
+  assert.deepEqual(JSON.parse((await lines.next()).value).result.structuredContent, { revision: 3 });
+  assert.equal(presence.destroyed, false);
+  const closed = once(proc, 'close');
+  proc.stdin.end();
+  await disconnected.promise;
+  assert.deepEqual(await closed, [0, null]);
+});
 
 test('oversized audio receives a correlated error and the same stdio session still handles ping and tools/list', { timeout: 15000 }, async t => {
   const source = { kind: 'embedded', name: '含有括号 }、引号 " 和反斜线 \\ 的曲目.wav', durationMs: 45000,
