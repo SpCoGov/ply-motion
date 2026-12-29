@@ -1745,6 +1745,8 @@
   "video.width": "Width (pixels)",
   "workspace.closePanel": "Close current panel",
   "workspace.defaultRestored": "Default workspace restored",
+  "workspace.delete": "Delete layout",
+  "workspace.deleted": "Layout deleted: {name}",
   "workspace.empty": "Reopen a panel from Window or choose Reset workspace under Workspace.",
   "workspace.emptyLayout": "Layout is empty or too large",
   "workspace.floatPanel": "Float current panel",

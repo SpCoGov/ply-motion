@@ -17,6 +17,7 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(10);
 const MAX_REQUESTS: usize = 8;
 const MAX_CLIENTS: usize = 8;
+const MAX_ACCEPT_FAILURES: u32 = 100;
 struct Pending {
     request: Value,
     expires: Instant,
@@ -145,9 +146,11 @@ pub fn set_mcp_enabled(
     let app = window.app_handle().clone();
     let thread = std::thread::spawn(move || {
         let active = Arc::new(AtomicUsize::new(0));
+        let mut failures = 0;
         while !stop.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((socket, _)) => {
+                    failures = 0;
                     if active.load(Ordering::SeqCst)
                         >= MAX_REQUESTS + clients.load(Ordering::SeqCst)
                     {
@@ -162,11 +165,10 @@ pub fn set_mcp_enabled(
                         active.fetch_sub(1, Ordering::SeqCst);
                     });
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(20))
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
+                Err(e) => match accept_delay(e.kind(), &mut failures) {
+                    Some(delay) => std::thread::sleep(delay),
+                    None => break,
+                },
             }
         }
         stop.store(true, Ordering::SeqCst);
@@ -178,6 +180,18 @@ pub fn set_mcp_enabled(
         thread,
     });
     Ok(())
+}
+
+/// How long to wait before accepting again, or `None` to end the service.
+/// A client that disconnects before it is accepted, or a brief shortage of
+/// handles, must not end it. Only failures that never stop count as fatal.
+fn accept_delay(error: std::io::ErrorKind, failures: &mut u32) -> Option<Duration> {
+    if error == std::io::ErrorKind::WouldBlock {
+        *failures = 0;
+        return Some(Duration::from_millis(20));
+    }
+    *failures += 1;
+    (*failures < MAX_ACCEPT_FAILURES).then_some(Duration::from_millis(50))
 }
 
 fn read_request(socket: &mut TcpStream) -> Result<Value, String> {
@@ -364,6 +378,23 @@ mod tests {
         drop(busy);
         let listener = bind_listener(port).unwrap();
         assert!(listener.local_addr().unwrap().ip().is_loopback());
+    }
+
+    #[test]
+    fn only_endless_accept_errors_end_the_service() {
+        use std::io::ErrorKind;
+        let mut failures = 0;
+        for _ in 0..3 {
+            for _ in 1..MAX_ACCEPT_FAILURES {
+                assert!(accept_delay(ErrorKind::ConnectionReset, &mut failures).is_some());
+            }
+            // An idle listener proves that it still works.
+            assert!(accept_delay(ErrorKind::WouldBlock, &mut failures).is_some());
+        }
+        for _ in 1..MAX_ACCEPT_FAILURES {
+            assert!(accept_delay(ErrorKind::Other, &mut failures).is_some());
+        }
+        assert_eq!(accept_delay(ErrorKind::Other, &mut failures), None);
     }
 
     #[test]

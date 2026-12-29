@@ -83,6 +83,45 @@ test('changes in annotation duration retime untouched landing sounds only and un
   }
 });
 
+test('landing sounds follow every edit that moves a landing, and leave manual, locked and beat cues in place', () => {
+  const p = game('1. e4 e5 2. Nf3 Nc6 3. Bc4 *'), id = p.segments[1].id;
+  const lands = q => {
+    const { ranges } = projectTimeMap(q), clips = editedProject(q).clips;
+    return q.segments.map((s, i) => ranges[i].start + clips.find(c => c.effect === 'land' && c.moveId === s.id).startMs);
+  };
+  const at = q => editedProject(q).clips.filter(c => c.effect === 'sound').map(c => c.startMs);
+  const move = editedProject(p).clips.find(c => c.effect === 'move' && c.moveId === id);
+  const edits = {
+    segment: e => { e.segments[id] = { durationMs: 2000 }; },
+    stretch: e => { e.clips[move.id] = { durationMs: move.durationMs + 600 }; },
+    delay: e => { e.clips[move.id] = { startMs: move.startMs + 900 }; },
+    route: e => editAnnotations(e, id, a => { a.nag = 'great'; a.paths = { 'custom:route': route }; }),
+  };
+  assert.deepEqual(at(p), lands(p));
+  for (const [name, change] of Object.entries(edits)) {
+    const history = createHistory(), q = applyEdit(p, change);
+    history.push(p, q);
+    assert.ok(lands(q)[4] > lands(p)[4], name);
+    assert.deepEqual(at(q), lands(q), name);
+    assert.deepEqual(at(roundTrip(q)), lands(q), name);
+    assert.deepEqual(history.undo(q), p, name);
+    assert.deepEqual(applyEdit(q, e => { e.clips = {}; e.segments = {}; delete e.annotations; }), p, name);
+
+    const manual = applyEdit(p, e => { e.clips['sound:4'] = { startMs: 1205 }; });
+    const moved = applyEdit(manual, change);
+    assert.equal(at(moved)[3], 1205, name);
+    assert.deepEqual(at(applyEdit(moved, e => { delete e.clips['sound:4']; })), lands(moved), name);
+
+    const locked = applyEdit(p, e => { e.trackStates = { 'audio:sfx': { locked: true } }; });
+    assert.deepEqual(at(applyEdit(locked, change)), at(p), name);
+
+    const beat = applyEdit(p, e => { e.beats = Array.from({ length: 40 }, (_, i) => 600 + i * 500); });
+    const aligned = applyEdit(beat, e => { Object.assign(e, alignMovesToBeats(beat)); });
+    assert.deepEqual(at(aligned), lands(aligned), name);
+    assert.deepEqual(at(applyEdit(aligned, change)), at(aligned), name);
+  }
+});
+
 test('spanning PGN and manual badges release the next move and keep the original waiting mode reversible', () => {
   const plain = game('1. e4 e5 2. Nf3 Nc6 *');
   for (const p of [game('1. e4!! e5 2. Nf3 Nc6 *'), annotate(plain, 0, a => { a.nag = 'brilliant'; })]) {

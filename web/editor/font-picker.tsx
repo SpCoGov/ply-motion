@@ -47,6 +47,12 @@ export function FontPicker({ value, mixed, change }: { value: string; mixed: boo
     const family = name.trim();
     if (validFontFamily(family) && (family !== value || mixed)) change(family);
   };
+  // Leaving the field keeps a cleared name or an installed font. Anything else is
+  // an unfinished search; a font that is not installed is confirmed with Enter.
+  const leave = () => {
+    const name = query && families.flatMap(f => f.aliases).find(a => a.toLowerCase() === query);
+    commit(query === '' ? '' : name || null);
+  };
   useEffect(() => {
     let live = true;
     void systemFonts().then(result => { if (live) setFamilies(result); });
@@ -93,7 +99,7 @@ export function FontPicker({ value, mixed, change }: { value: string; mixed: boo
         onFocus={e => { e.currentTarget.select(); setOpen(true); }}
         onClick={() => setOpen(true)}
         onChange={e => { setTyped(e.target.value); setActive(-1); setOpen(true); }}
-        onBlur={() => { if (!closing.current) commit(typed); }}
+        onBlur={() => { if (!closing.current) leave(); }}
         onKeyDown={e => {
           if (e.nativeEvent.isComposing) return;
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); commit(null); }

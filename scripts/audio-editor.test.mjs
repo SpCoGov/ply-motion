@@ -94,6 +94,18 @@ test('track routing, locks and mix switches survive an edit, split and save', ()
   assert.throws(() => applyEdit(p, e => { e.music.trackId = 'missing'; }));
 });
 
+test('a new audio track never repeats the name of an existing one', () => {
+  const edits = structuredClone(fixture().edits), names = () => edits.audioTracks.map(t => t.name);
+  newAudioTrack(edits); newAudioTrack(edits);
+  const first = names();
+  edits.audioTracks.shift();
+  newAudioTrack(edits); newAudioTrack(edits);
+  assert.equal(new Set(names()).size, 3);
+  assert.equal(names()[0], first[1]);
+  newAudioTrack(edits, first[1]);
+  assert.equal(names().at(-1), first[1]);
+});
+
 test('current-track ripple only closes unoccupied time on this track and leaves independent audio in place', () => {
   let p = fixture();
   const c = main(p);

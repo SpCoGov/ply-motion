@@ -1745,6 +1745,8 @@
   "video.width": "寬度（像素）",
   "workspace.closePanel": "關閉目前面板",
   "workspace.defaultRestored": "已還原預設工作區",
+  "workspace.delete": "刪除版面配置",
+  "workspace.deleted": "已刪除版面配置：{name}",
   "workspace.empty": "從「視窗」選單重新開啟面板，或在「工作區」選擇「重設工作區」。",
   "workspace.emptyLayout": "版面配置為空或過大",
   "workspace.floatPanel": "浮動目前面板",

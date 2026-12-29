@@ -36,13 +36,14 @@ export function outcomeMarkers(outcome: Outcome | null, fen: string): OutcomeMar
   return markers;
 }
 
+// Comments and tag pairs, matched in one pass: a bracket inside a comment never
+// opens a tag pair and a brace inside a tag value never opens a comment.
+const ASIDES = /\{[^}]*\}|;[^\r\n]*|\[(?:[^"\]]|"(?:\\.|[^"\\])*")*\]/g;
+
 // Read only mainline annotations; chess.js remains the authority on SAN and legality.
 function readNags(pgn: string) {
   let variation = 0, text = '';
-  // One pass, so a bracket inside a comment never opens a tag pair and a brace
-  // inside a tag value never opens a comment.
-  const stripped = pgn.replace(/\{[^}]*\}|;[^\r\n]*|\[(?:[^"\]]|"(?:\\.|[^"\\])*")*\]/g, ' ');
-  for (const char of stripped) {
+  for (const char of pgn.replace(ASIDES, ' ')) {
     if (char === '(') { variation++; text += ' '; }
     else if (char === ')') { variation--; if (variation < 0) throw new Error(tr('pgn.variation')); }
     else if (!variation) text += char;
@@ -74,7 +75,9 @@ export function parsePgn(text: string): Game {
   if ((text.match(/\[Event\s+"/gi) || []).length > 1) throw new Error(tr('pgn.singleGame'));
   const chess = new Chess();
   try {
-    chess.loadPgn(text);
+    // chess.js needs a space around every comment, which PGN does not require.
+    // Nothing here reads comments, so leave a space in their place.
+    chess.loadPgn(text.replace(ASIDES, part => part[0] === '[' ? part : ' '));
   } catch (cause) {
     throw new Error(tr('pgn.invalid'), { cause });
   }

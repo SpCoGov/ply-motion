@@ -115,12 +115,9 @@ export function generateAnimations(project: Project, edits: Edits, include: (cli
 // A later drag or keyframe edit promotes an automatically styled clip to a
 // hand edit. A write through the preset dialog remains eligible for batching.
 export function reconcileAnimationEdits(before: Project, edits: Edits) {
-  let retime = false;
   for (const [id,patch] of Object.entries(edits.clips)) {
     const old = before.edits.clips[id];
-    if (written.has(patch)) {
-      if (old?.durationMs !== patch.durationMs) retime = true;
-    } else if (patch.animationSource && !same(old,patch)) {
+    if (!written.has(patch) && patch.animationSource && !same(old,patch)) {
       delete patch.animationSource;
       if (!hasChanges(patch)) delete edits.clips[id];
     }
@@ -129,5 +126,4 @@ export function reconcileAnimationEdits(before: Project, edits: Edits) {
   for (const move of new Set([...Object.keys(edits.annotations || {}),...Object.keys(before.edits.annotations || {})]))
     if (before.edits.annotations?.[move]?.nag !== edits.annotations?.[move]?.nag) changed.add(move);
   if (changed.size) generateAnimations(before,edits,c => badgeEffect(c.effect) && changed.has(c.moveId!));
-  return retime;
 }

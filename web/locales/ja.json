@@ -1745,6 +1745,8 @@
   "video.width": "幅（ピクセル）",
   "workspace.closePanel": "現在のパネルを閉じる",
   "workspace.defaultRestored": "既定のワークスペースに戻しました",
+  "workspace.delete": "レイアウトを削除",
+  "workspace.deleted": "レイアウトを削除しました：{name}",
   "workspace.empty": "「ウィンドウ」メニューからパネルを開き直すか、「ワークスペース」で「ワークスペースをリセット」を選択してください。",
   "workspace.emptyLayout": "レイアウトが空か大きすぎます",
   "workspace.floatPanel": "現在のパネルをフロート表示",

@@ -38,7 +38,11 @@ export function audioLocked(p: Project, track: string) {
 export function newAudioTrack(edits: Edits, name?: string) {
   const tracks = edits.audioTracks ||= [];
   const id = 'a:' + crypto.randomUUID();
-  tracks.push({ id, name: name || tr('audio.trackName', { index: tracks.length + 3 }) });
+  // Skip numbers still in use after an earlier track was deleted.
+  const taken = new Set(tracks.map(t => t.name));
+  let index = tracks.length + 3;
+  while (!name && taken.has(tr('audio.trackName', { index }))) index++;
+  tracks.push({ id, name: name || tr('audio.trackName', { index }) });
   return id;
 }
 

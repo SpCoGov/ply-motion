@@ -219,6 +219,17 @@ test('non-media edits and undo share assets while replacements validate an isola
   assert.equal(changed.edits.assets[0].source.name, 'a.wav');
 });
 
+test('comments may touch the moves around them, be empty or contain any text', () => {
+  for (const text of ['1. e4 {x}e5 2. Nf3 {ok}1-0', '1. e4{x}e5{}2. Nf3{}1-0', '1. e4 {a}{b} e5 2. Nf3;end\n1-0', '1. e4! {50% [%clk 0:01:00]}e5 (1... c5 {x}2. Nf3)2. Nf3 1-0']) {
+    const game = parsePgn('[Event "a {b} ; c"]\n[White "W"]\n\n' + text);
+    assert.deepEqual(game.moves.map(m => m.san), ['e4', 'e5', 'Nf3'], text);
+    assert.equal(game.headers.Event, 'a {b} ; c');
+    assert.equal(game.headers.Result, '1-0');
+    assert.ok(game.pgn.endsWith(text));
+  }
+  assert.throws(() => parsePgn('1. e4 {never closed e5 *'));
+});
+
 test('brackets, braces and quotes inside comments and tag values never hide a move', () => {
   const moves = pgn => parsePgn(pgn).moves.map(m => m.san + (m.nags.length ? '$' + m.nags : '')).join(' ');
   for (const pgn of [

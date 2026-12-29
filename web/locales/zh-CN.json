@@ -1745,6 +1745,8 @@
   "video.width": "宽度（像素）",
   "workspace.closePanel": "关闭当前面板",
   "workspace.defaultRestored": "已恢复默认工作区",
+  "workspace.delete": "删除布局",
+  "workspace.deleted": "已删除布局：{name}",
   "workspace.empty": "从“窗口”菜单重新打开面板，或在“工作区”中选择“重置工作区”。",
   "workspace.emptyLayout": "布局为空或过大",
   "workspace.floatPanel": "浮动当前面板",

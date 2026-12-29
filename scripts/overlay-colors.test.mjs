@@ -191,4 +191,12 @@ test('system fonts use a windowed list, match aliases and support keyboard and m
   await input.fill('Custom Family');
   await input.press('Enter');
   assert.equal((await save(page)).edits.overlays[0].fontFamily, 'Custom Family');
+  // Leaving the field discards an unfinished search but accepts an installed font.
+  for (const [typed, expected] of [['Example 9', 'Example 9'], ['Exam', 'Example 9'], ['microsoft yahei', 'Microsoft YaHei'], ['Nothing', 'Microsoft YaHei']]) {
+    await input.click();
+    await input.fill(typed);
+    await input.blur();
+    assert.equal(await input.inputValue(), expected);
+    assert.equal((await save(page)).edits.overlays[0].fontFamily, expected);
+  }
 });

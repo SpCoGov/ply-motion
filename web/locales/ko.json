@@ -1745,6 +1745,8 @@
   "video.width": "너비(픽셀)",
   "workspace.closePanel": "현재 패널 닫기",
   "workspace.defaultRestored": "기본 작업 영역을 복원했습니다",
+  "workspace.delete": "레이아웃 삭제",
+  "workspace.deleted": "레이아웃 삭제됨: {name}",
   "workspace.empty": "창 메뉴에서 패널을 다시 열거나 작업 영역에서 작업 영역 초기화를 선택하세요.",
   "workspace.emptyLayout": "레이아웃이 비어 있거나 너무 큽니다",
   "workspace.floatPanel": "현재 패널 띄우기",

@@ -168,6 +168,11 @@ export function App({ onReady }: { onReady: () => void }) {
       return false;
     }
   };
+  const deleteLayout = (name: string) => {
+    localStorage.removeItem(`${storageKey}:${name}`);
+    setCustomNames(names => names.filter(n => n !== name));
+    notify(tr('workspace.deleted', { name }));
+  };
   const ready = ({ api }: DockviewReadyEvent) => {
     apiRef.current = api;
     if (!restore(storageKey)) resetWorkspace();
@@ -236,6 +241,9 @@ export function App({ onReady }: { onReady: () => void }) {
       <DropdownSubmenu icon="dashboard" label={tr('workspace.name')}>
         <DropdownMenuItem icon="save" onSelect={() => dialogRef.current!.showModal()}>{tr('workspace.saveAs')}</DropdownMenuItem>
         {customNames.map(name => <DropdownMenuItem icon="dashboard" key={name} onSelect={() => { if (!restore(`${storageKey}:${name}`)) resetWorkspace(); }}>{name}</DropdownMenuItem>)}
+        {customNames.length > 0 && <DropdownSubmenu icon="delete" label={tr('workspace.delete')}>
+          {customNames.map(name => <DropdownMenuItem icon="delete" key={name} onSelect={() => deleteLayout(name)}>{name}</DropdownMenuItem>)}
+        </DropdownSubmenu>}
         <DropdownMenuSeparator /><DropdownMenuItem icon="restart_alt" onSelect={() => { resetWorkspace(); notify(tr('workspace.defaultRestored')); }}>{tr('workspace.reset')}</DropdownMenuItem>
       </DropdownSubmenu>
       <DropdownMenuSeparator />

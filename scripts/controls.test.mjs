@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pieceSource } from '../web/lib/board.ts';
-import { editor, menu, openPreview } from './editor-fixture.mjs';
+import { editor, menu, openMenu, openPreview } from './editor-fixture.mjs';
 
 async function checkControls(page) {
   // Include parked panels, disabled commands and dialogs that are currently closed.
@@ -144,6 +144,15 @@ test('migrate the old camera tab into Properties and keep music independently do
   await menu(page, '工作区', '旧版布局');
   await tab('音乐与卡点').waitFor();
   await check();
+  await openMenu(page, '工作区');
+  await page.getByRole('menuitem', { name: '删除布局', exact: true }).hover();
+  await page.getByRole('menuitem', { name: '旧版布局', exact: true }).last().click();
+  await page.waitForFunction(k => localStorage.getItem(k + ':旧版布局') === null, key);
+  await openMenu(page, '工作区');
+  await page.getByRole('menuitem', { name: '重置工作区', exact: true }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: /旧版布局|删除布局/ }).count(), 0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   await tab('音乐与卡点').click();
   await menu(page, '窗口', '浮动当前面板');
   await menu(page, '画面', '镜头');

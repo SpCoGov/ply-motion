@@ -377,39 +377,41 @@ export function editedProject(project: Project): Project {
 export function applyEdit(source: Project, change: (edits: Edits) => void): Project {
   const edits = cloneEdits(source.edits);
   change(edits);
-  const retime = reconcileAnimationEdits(source, edits);
+  reconcileAnimationEdits(source, edits);
   reconcileLayers(source.edits, edits);
   const reuse = same(edits.assets, source.edits.assets);
   if (reuse && source.edits.assets) edits.assets = source.edits.assets;
   const project = { ...source, edits };
   checkEdits(project, reuse);
   validateTrackChanges(source, project);
-  const ripple = !same(source.edits.movePauses, edits.movePauses);
-  if (retime || ripple || !same(source.edits.annotations, edits.annotations)) return followMoveTiming(source, project, ripple, retime);
-  return project;
+  return followLandings(source, project);
 }
 
-// Generated landing sounds live on the global clock. Shift their source times
-// without creating manual clip overrides that would disable later beat alignment.
-function followMoveTiming(before: Project, after: Project, ripple: boolean, retime: boolean) {
-  if (!ripple && after.edits.beatStarts) return after;
-  const left = editedProject(before), right = editedProject(after);
-  if (!ripple && !retime && left.segments.every((s, i) => s.durationMs === right.segments[i].durationMs)) return after;
-  const oldRanges = timeMap(left.segments).ranges, ranges = timeMap(right.segments).ranges;
-  const land = new Map(left.clips.filter(c => c.effect === 'land').map(c => [c.moveId, c.startMs]));
-  const nextLand = retime ? new Map(right.clips.filter(c => c.effect === 'land').map(c => [c.moveId, c.startMs])) : land;
+// Generated landing sounds live on the global clock. Every edit passes here and
+// compares the resulting landings, so no operation has to remember to move them.
+// Shift their source times without creating manual clip overrides that would
+// disable later beat alignment.
+function followLandings(before: Project, after: Project) {
+  const ripple = !same(before.edits.movePauses, after.edits.movePauses);
+  const landings = (project: Project) => {
+    const { segments, clips } = editedProject(project), { ranges } = timeMap(segments);
+    const land = new Map(clips.filter(c => c.effect === 'land').map(c => [c.moveId, c.startMs]));
+    return segments.map((s, i) => ({ start: ranges[i].start, at: ranges[i].start + land.get(s.id)! }));
+  };
+  const old = landings(before), next = landings(after);
+  if (old.every((o, i) => o.start === next[i].start && o.at === next[i].at)) return after;
   let moved = false;
   const clips = after.clips.map(clip => {
     if (clip.effect !== 'sound' || after.edits.beatSync?.[clip.id] !== undefined || trackState(before, soundTrack(before, clip.id)).locked) return clip;
     if (ripple && after.edits.trackStates?.[after.edits.audio?.[clip.id]?.trackId ?? SFX]?.sync === false) return clip;
-    // When a manual cue is reset it must still fall on the retimed move.
-    if (!ripple && after.edits.clips[clip.id]?.startMs !== undefined) return clip;
-    const index = Number(clip.id.slice(6)) - 1, segment = left.segments[index];
-    if (!segment || oldRanges[index].start === ranges[index].start && land.get(segment.id) === nextLand.get(segment.id)) return clip;
-    const at = land.get(segment.id)!;
-    if (!ripple && Math.abs(clip.startMs - (oldRanges[index].start + at)) > .0001) return clip;
-    const startMs = ripple ? clip.startMs + (ranges[index].start - oldRanges[index].start) : ranges[index].start + nextLand.get(segment.id)!;
-    if (ripple && (startMs < -1e-7 || startMs + clip.durationMs > MAX_TIMELINE_MS)) throw new Error(tr('audio.outsideTimeline'));
+    const index = Number(clip.id.slice(6)) - 1, from = old[index], to = next[index];
+    if (!from || from.start === to.start && from.at === to.at) return clip;
+    // This also runs below a manual start, so resetting it returns to the landing.
+    // A sound that was deliberately left elsewhere only takes part in ripples.
+    const landing = Math.abs(clip.startMs - from.at) <= .0001;
+    if (!landing && !ripple) return clip;
+    const startMs = landing ? to.at : clip.startMs + to.start - from.start;
+    if (startMs < -1e-7 || startMs + clip.durationMs > MAX_TIMELINE_MS) throw new Error(tr('audio.outsideTimeline'));
     moved = true;
     return { ...clip, startMs: Math.max(0, startMs) };
   });
